@@ -636,7 +636,26 @@
   // ---------- Tägliche Erinnerung (Web-Push) ----------
   // Öffentlicher VAPID-Schlüssel; der private liegt nur als GitHub-Secret vor.
   const VAPID_PUBLIC_KEY = 'BJAqIoQLwGm1T_YLgt1GM_fI0vLSiBDB2KG9z8qhUs3yJp5o5XoK8L4UlJzJW6AtS4pbwq7dudEazJKylhsNu_c';
-  const push = { supported: false, subscription: null };
+  // Adresse des Push-Servers (Cloudflare Worker, siehe server/worker.js).
+  // Leer = alter Weg über GitHub Actions (Geräte-Code von Hand eintragen).
+  const PUSH_SERVER = 'https://notenkompass-push.bartosz-j-piskon.workers.dev';
+  const push = { supported: false, subscription: null, registered: null };
+
+  async function pushServer(path, body) {
+    const res = await fetch(PUSH_SERVER.replace(/\/$/, '') + path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || 'Server-Fehler ' + res.status);
+    return data;
+  }
+
+  /** Gerät beim Server (erneut) anmelden – idempotent, läuft bei jedem App-Start. */
+  async function registerAtServer() {
+    if (!PUSH_SERVER || !push.subscription) return;
+    try { await pushServer('/subscribe', { subscription: push.subscription.toJSON() }); push.registered = true; }
+    catch { push.registered = false; }
+  }
 
   function b64uToBytes(s) {
     const b = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - s.length % 4) % 4));
@@ -650,6 +669,7 @@
       const reg = await navigator.serviceWorker.ready;
       push.subscription = await reg.pushManager.getSubscription();
     } catch { push.subscription = null; }
+    await registerAtServer();
   }
 
   function pushCardHtml() {
@@ -665,6 +685,14 @@
     } else if (!push.subscription) {
       body = `<div class="small" style="margin-bottom:12px">Jeden Morgen um 7 Uhr eine Übersicht deiner offenen To-dos und der Klausuren der nächsten 7 Tage.</div>
         <button class="btn primary block" data-action="push-enable">${ICON.bell} Benachrichtigungen aktivieren</button>`;
+    } else if (PUSH_SERVER) {
+      body = push.registered === false
+        ? `<div class="banner" style="margin-bottom:12px">${ICON.warn}<div class="small">Aktiviert, aber der Server ist gerade nicht erreichbar. Die Anmeldung wird beim nächsten Öffnen mit Internet automatisch nachgeholt.</div></div>`
+        : `<div class="banner ok" style="margin-bottom:12px">${ICON.ok}<div class="small">Aktiv – du bekommst jeden Morgen um 7 Uhr eine Übersicht.</div></div>`;
+      body += `<div class="btn-row">
+          <button class="btn" data-action="push-test-server">Test senden</button>
+          <button class="btn danger" data-action="push-disable">Deaktivieren</button>
+        </div>`;
     } else {
       const code = JSON.stringify(push.subscription);
       body = `<div class="banner ok" style="margin-bottom:12px">${ICON.ok}<div class="small">Auf diesem Gerät aktiviert.</div></div>
@@ -685,7 +713,12 @@
     if (perm !== 'granted') { toast('Benachrichtigungen wurden nicht erlaubt'); render(); return; }
     const reg = await navigator.serviceWorker.ready;
     push.subscription = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToBytes(VAPID_PUBLIC_KEY) });
-    toast('Aktiviert – jetzt noch den Geräte-Code bei GitHub eintragen');
+    if (PUSH_SERVER) {
+      await registerAtServer();
+      toast(push.registered ? 'Tägliche Erinnerung aktiviert' : 'Aktiviert – Server gerade nicht erreichbar, wird später nachgeholt');
+    } else {
+      toast('Aktiviert – jetzt noch den Geräte-Code bei GitHub eintragen');
+    }
     render();
   }
 
@@ -1298,6 +1331,13 @@
       reg.active.postMessage('test-daily');
       toast('Testbenachrichtigung gesendet');
     },
+    'push-test-server': async () => {
+      try {
+        await registerAtServer();
+        const r = await pushServer('/test', { endpoint: push.subscription.endpoint });
+        toast(r.ok ? 'Test unterwegs – kommt in wenigen Sekunden' : `Push-Dienst meldet Fehler ${r.status}`);
+      } catch (e) { toast('Server nicht erreichbar: ' + e.message); }
+    },
     'push-copy': async () => {
       const code = JSON.stringify(push.subscription);
       try { await navigator.clipboard.writeText(code); toast('Geräte-Code kopiert'); }
@@ -1305,8 +1345,12 @@
     },
     'push-disable': async () => {
       if (!await confirmDialog('Erinnerung deaktivieren?', 'Dieses Gerät bekommt keine tägliche Benachrichtigung mehr. Den Geräte-Code kannst du danach aus dem GitHub-Secret entfernen.', 'Deaktivieren')) return;
-      if (push.subscription) await push.subscription.unsubscribe();
+      if (push.subscription) {
+        if (PUSH_SERVER) { try { await pushServer('/unsubscribe', { endpoint: push.subscription.endpoint }); } catch { /* offline: Server räumt abgelaufene Geräte selbst auf */ } }
+        await push.subscription.unsubscribe();
+      }
       push.subscription = null;
+      push.registered = null;
       render();
     },
     wipe: async () => {
