@@ -1,0 +1,1063 @@
+/* Notenkompass – App-Logik */
+(function () {
+  'use strict';
+
+  const C = window.Calc;
+  const APP_VERSION = '1.0.0';
+
+  // ---------- Zustand ----------
+  const DEFAULT_SETTINGS = {
+    theme: 'system',        // system | light | dark
+    avgMode: 'truncate',    // truncate | exact
+    ectsGoal: 180,
+    lastBackup: null,       // ISO-Zeitstempel
+    wish: '',
+    remainingOverride: ''
+  };
+  const state = { semesters: [], subjects: [], todos: [], settings: { ...DEFAULT_SETTINGS }, persisted: null };
+
+  // ---------- Hilfen ----------
+  const $ = sel => document.querySelector(sel);
+  const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 10));
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const pad = n => String(n).padStart(2, '0');
+  const todayISO = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+  const fmtDate = iso => { if (!iso) return ''; const [y, m, d] = iso.slice(0, 10).split('-'); return `${d}.${m}.${y}`; };
+  const daysBetween = (a, b) => Math.round((new Date(b + 'T00:00:00') - new Date(a + 'T00:00:00')) / 86400000);
+  const gradeLabel = g => C.formatGrade(g);
+
+  const ICON = {
+    back: '<svg viewBox="0 0 24 24"><path d="M15.4 4.6 14 3.2 5.2 12l8.8 8.8 1.4-1.4L8 12z"/></svg>',
+    plus: '<svg viewBox="0 0 24 24"><path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>',
+    edit: '<svg viewBox="0 0 24 24"><path d="M4 17.2V20h2.8l8.3-8.3-2.8-2.8zm15.7-9.5a1 1 0 0 0 0-1.4l-2-2a1 1 0 0 0-1.4 0l-1.6 1.6 2.8 2.8z"/></svg>',
+    chev: '<svg class="chev" viewBox="0 0 24 24"><path d="m9 5.6 1.4-1.4L18.2 12l-7.8 7.8L9 18.4l6.4-6.4z"/></svg>',
+    check: '<svg viewBox="0 0 24 24"><path d="M9.5 16.2 5.3 12l-1.4 1.4 5.6 5.6L21.1 7.4 19.7 6z"/></svg>',
+    grade: '<svg viewBox="0 0 24 24"><path d="M3 18h2.3l1-3h4.4l1 3H14L9.6 6H7.4zm4-5 1.5-4.4L10 13zm9.2 4.8-2.6-2.6L15 13.8l1.2 1.2 4.4-4.4L22 12z"/></svg>',
+    note: '<svg viewBox="0 0 24 24"><path d="M5 3h10l4 4v14H5zm9 1.5V8h3.5zM8 12h8v-1.5H8zm0 3.5h8V14H8zm0 3.5h5v-1.5H8z"/></svg>',
+    todo: '<svg viewBox="0 0 24 24"><path d="M4 5h3v3H4zm5 .7h11v1.6H9zM4 10.5h3v3H4zm5 .7h11v1.6H9zM4 16h3v3H4zm5 .7h11v1.6H9z"/></svg>',
+    target: '<svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm0 18a8 8 0 1 1 8-8 8 8 0 0 1-8 8zm0-13a5 5 0 1 0 5 5 5 5 0 0 0-5-5zm0 8a3 3 0 1 1 3-3 3 3 0 0 1-3 3z"/></svg>',
+    ects: '<svg viewBox="0 0 24 24"><path d="M12 3 1 9l11 6 9-4.9V17h2V9zM5 13.2v4L12 21l7-3.8v-4L12 17z"/></svg>',
+    info: '<svg viewBox="0 0 24 24"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9a10 10 0 1 0 10 10A10 10 0 0 0 12 2z"/></svg>',
+    warn: '<svg viewBox="0 0 24 24"><path d="M1 21h22L12 2zm12-3h-2v-2h2zm0-4h-2v-4h2z"/></svg>',
+    ok: '<svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm-2 15-5-5 1.4-1.4 3.6 3.6 7.6-7.6L19 8z"/></svg>',
+    cal: '<svg viewBox="0 0 24 24"><path d="M7 2v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2V2h-2v2H9V2zM5 9h14v11H5z"/></svg>',
+    gear: '<svg viewBox="0 0 24 24"><path d="M12 8a4 4 0 1 0 4 4 4 4 0 0 0-4-4zm8.4 5 .1-1-.1-1 2.1-1.6-2-3.5-2.5 1a7 7 0 0 0-1.7-1L16 3.3h-4l-.4 2.6a7 7 0 0 0-1.7 1l-2.5-1-2 3.5L7.6 11l-.1 1 .1 1-2.1 1.6 2 3.5 2.5-1a7 7 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7 7 0 0 0 1.7-1l2.5 1 2-3.5z"/></svg>',
+    save: '<svg viewBox="0 0 24 24"><path d="M5 20h14v-2H5zm7-3 6-6-1.4-1.4L13 13.2V3h-2v10.2L7.4 9.6 6 11z"/></svg>',
+    upload: '<svg viewBox="0 0 24 24"><path d="M5 20h14v-2H5zm6-4h2V7.8l3.6 3.6L18 10l-6-6-6 6 1.4 1.4L11 7.8z"/></svg>'
+  };
+
+  // ---------- Datenzugriff ----------
+  const semesterById = id => state.semesters.find(s => s.id === id);
+  const subjectById = id => state.subjects.find(s => s.id === id);
+  const subjectsOf = semId => state.subjects.filter(s => s.semesterId === semId).sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
+  const sortedSemesters = () => [...state.semesters].sort((a, b) =>
+    (a.order ?? 1e9) - (b.order ?? 1e9) || (a.createdAt || '').localeCompare(b.createdAt || ''));
+  const hasData = () => state.semesters.length || state.subjects.length || state.todos.length;
+  const needsOnboarding = () => !state.settings.onboarded && !hasData();
+
+  async function saveSetting(key, value) {
+    state.settings[key] = value;
+    await DB.put('settings', { key, value });
+  }
+  async function saveSubject(s) { s.updatedAt = new Date().toISOString(); await DB.put('subjects', s); }
+
+  // ---------- UI-Bausteine ----------
+  function tile(g, cls = '') {
+    if (g === null || g === undefined) return `<span class="tile empty ${cls}">–</span>`;
+    return `<span class="tile ${cls}" style="--c:${C.gradeColor(g)}">${gradeLabel(g)}</span>`;
+  }
+  function subjectTile(s, cls = '') {
+    if (s.type === 'ungraded') {
+      return s.status === 'passed'
+        ? `<span class="tile ${cls}" style="--c:var(--ok)" title="unbenotet, bestanden">✓</span>`
+        : `<span class="tile empty ${cls}" title="unbenotet">u</span>`;
+    }
+    return tile(C.subjectGrade(s), cls);
+  }
+  const statusBadge = st => `<span class="status ${esc(st)}">${esc(C.STATUS[st] || st)}</span>`;
+
+  function gradePicker(name, selected, allowNone) {
+    const sel = C.num(selected);
+    let html = `<div class="grade-picker" role="radiogroup">`;
+    for (const g of C.GRADES) {
+      const checked = sel !== null && Math.abs(sel - g) < 1e-6;
+      html += `<label><input type="radio" name="${name}" value="${g}" ${checked ? 'checked' : ''}><span style="--c:${C.gradeColor(g)}">${gradeLabel(g)}</span></label>`;
+    }
+    if (allowNone) html += `<label class="none"><input type="radio" name="${name}" value="" ${sel === null ? 'checked' : ''}><span>keine</span></label>`;
+    return html + '</div>';
+  }
+
+  function seg(name, options, selected, attrs = '') {
+    return `<div class="seg">${options.map(([v, l]) =>
+      `<label><input type="radio" name="${name}" value="${esc(v)}" ${String(v) === String(selected) ? 'checked' : ''} ${attrs}><span>${esc(l)}</span></label>`).join('')}</div>`;
+  }
+
+  function avgHtml(avg) {
+    const f = C.formatAverage(avg, state.settings.avgMode);
+    return { main: f.main, exact: f.exact ? `exakt ${f.exact}` : '' };
+  }
+
+  // ---------- Toast ----------
+  let toastTimer;
+  function toast(msg, action) {
+    const el = $('#toast');
+    el.innerHTML = esc(msg) + (action ? ` <button type="button">${esc(action.label)}</button>` : '');
+    if (action) el.querySelector('button').onclick = action.onClick;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), action ? 8000 : 2600);
+  }
+
+  // ---------- Sheets & Dialoge ----------
+  function openSheet({ title, body, submitLabel = 'Sichern', onSubmit, onDelete, deleteLabel = 'Löschen' }) {
+    const wrap = document.createElement('div');
+    wrap.className = 'backdrop';
+    wrap.innerHTML = `
+      <form class="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}" autocomplete="off">
+        <div class="sheet-head">
+          <button type="button" class="icon-btn" data-close>Abbrechen</button>
+          <h2>${esc(title)}</h2>
+          <button type="submit" class="icon-btn">${esc(submitLabel)}</button>
+        </div>
+        <div class="sheet-body">
+          ${body}
+          ${onDelete ? `<button type="button" class="btn danger block" data-delete style="margin-top:8px">${esc(deleteLabel)}</button>` : ''}
+        </div>
+      </form>`;
+    document.body.appendChild(wrap);
+    document.body.style.overflow = 'hidden';
+    requestAnimationFrame(() => wrap.classList.add('open'));
+    const form = wrap.querySelector('form');
+    const close = () => {
+      wrap.classList.remove('open');
+      document.body.style.overflow = '';
+      setTimeout(() => wrap.remove(), 220);
+    };
+    wrap.addEventListener('click', e => {
+      if (e.target === wrap || e.target.closest('[data-close]')) close();
+    });
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      try {
+        const res = await onSubmit(new FormData(form), form);
+        if (res !== false) { close(); render(); }
+      } catch (err) { console.error(err); toast('Fehler beim Speichern'); }
+    });
+    if (onDelete) {
+      form.querySelector('[data-delete]').addEventListener('click', async () => {
+        if (await onDelete()) { close(); render(); }
+      });
+    }
+    return { close, form };
+  }
+
+  function confirmDialog(title, message, okLabel = 'Löschen', danger = true) {
+    return new Promise(resolve => {
+      const wrap = document.createElement('div');
+      wrap.className = 'backdrop dialog-wrap';
+      wrap.innerHTML = `
+        <div class="dialog" role="alertdialog" aria-modal="true">
+          <h2>${esc(title)}</h2>
+          <p>${esc(message)}</p>
+          <div class="btn-row">
+            <button type="button" class="btn" data-r="0">Abbrechen</button>
+            <button type="button" class="btn ${danger ? 'danger' : 'primary'}" data-r="1">${esc(okLabel)}</button>
+          </div>
+        </div>`;
+      document.body.appendChild(wrap);
+      requestAnimationFrame(() => wrap.classList.add('open'));
+      const done = v => { wrap.classList.remove('open'); setTimeout(() => wrap.remove(), 200); resolve(v); };
+      wrap.addEventListener('click', e => {
+        const b = e.target.closest('[data-r]');
+        if (b) done(b.dataset.r === '1');
+        else if (e.target === wrap) done(false);
+      });
+      wrap.querySelector('[data-r="1"]').focus();
+    });
+  }
+
+  // ---------- Router ----------
+  const navStack = [];
+  function parseRoute() {
+    const h = location.hash.replace(/^#\/?/, '');
+    const [a, b] = h.split('/');
+    if (a === 'faecher') return { name: 'subjects', tab: 'subjects', id: b };
+    if (a === 'fach' && b) return { name: 'subject', tab: 'subjects', id: b };
+    if (a === 'todos') return { name: 'todos', tab: 'todos' };
+    if (a === 'einstellungen') return { name: 'settings', tab: 'settings' };
+    return { name: 'overview', tab: 'overview' };
+  }
+  function goBack(fallback) {
+    if (navStack.length > 1) history.back();
+    else location.hash = fallback;
+  }
+
+  function setTopbar(title, left = '', right = '') {
+    $('#tb-title').textContent = title;
+    $('#tb-left').innerHTML = left;
+    $('#tb-right').innerHTML = right;
+  }
+
+  let lastRouteKey = '';
+  function render() {
+    const onboarding = needsOnboarding();
+    document.body.classList.toggle('onboarding', onboarding);
+    if (onboarding) { $('#view').innerHTML = viewWelcome(); lastRouteKey = ''; return; }
+    const r = parseRoute();
+    document.querySelectorAll('.tabbar a').forEach(a => a.classList.toggle('active', a.dataset.tab === r.tab));
+    const view = $('#view');
+    const html = ({ overview: viewOverview, subjects: viewSubjects, subject: viewSubject, todos: viewTodos, settings: viewSettings })[r.name](r);
+    view.innerHTML = html;
+    updateTodoBadge();
+    const key = location.hash;
+    if (key !== lastRouteKey) {
+      lastRouteKey = key;
+      // Fächer ohne Ziel: zum laufenden Semester springen
+      let semId = r.name === 'subjects' ? r.id : null;
+      if (r.name === 'subjects' && !semId) {
+        const running = sortedSemesters().find(sem => subjectsOf(sem.id).some(s => s.status === 'running'));
+        semId = running && running !== sortedSemesters()[0] ? running.id : null;
+      }
+      const el = semId && document.getElementById('sem-' + semId);
+      if (el) el.scrollIntoView({ block: 'start' });
+      else window.scrollTo(0, 0);
+    }
+  }
+
+  window.addEventListener('hashchange', () => {
+    const h = location.hash;
+    if (navStack.length > 1 && navStack[navStack.length - 2] === h) navStack.pop();
+    else navStack.push(h);
+    render();
+  });
+
+  // ---------- Studiengangs-Vorlagen ----------
+  function defaultStart(profile) {
+    const cur = Profiles.termKey(Profiles.currentTerm());
+    const wantSummer = profile.startTerm === 'SoSe';
+    const fits = Profiles.termOptions().filter(t => t.summer === wantSummer && Profiles.termKey(t) <= cur);
+    return Profiles.termKey(fits.length ? fits[fits.length - 1] : Profiles.currentTerm());
+  }
+
+  function profilePickerHtml() {
+    const first = Profiles.list[0];
+    const start = defaultStart(first);
+    return `
+      <div class="profile-list" role="radiogroup">
+        ${Profiles.list.map((p, i) => `
+          <label class="profile-card">
+            <input type="radio" name="profile" value="${esc(p.id)}" ${i === 0 ? 'checked' : ''}>
+            <span>
+              <strong>${esc(p.name)} (${esc(p.degree)})</strong>
+              <small>${Profiles.totalEcts(p)} ECTS · ${p.semesters.length} Semester · ${Profiles.moduleCount(p)} Module</small>
+              <small class="muted">Regulärer Start im ${p.startTerm === 'SoSe' ? 'Sommersemester' : 'Wintersemester'}</small>
+            </span>
+          </label>`).join('')}
+      </div>
+      <label class="field"><span class="label">Studienbeginn (1. Fachsemester)</span>
+        <select class="input" name="start">${Profiles.termOptions().map(t => {
+          const k = Profiles.termKey(t);
+          return `<option value="${k}" ${k === start ? 'selected' : ''}>${Profiles.termName(t)}</option>`;
+        }).join('')}</select></label>
+      <div class="hint">Die Fächer werden nach dem Studienplan auf die Semester verteilt; das aktuelle Semester ist „laufend“, die übrigen „geplant“. Schwerpunkt- und Wahlpflichtmodule sind Platzhalter zum Umbenennen. Ob ein Modul benotet ist, steht nicht im Curriculum – bitte pro Fach prüfen.</div>`;
+  }
+
+  async function applyProfile(profileId, startKey) {
+    const p = Profiles.list.find(x => x.id === profileId);
+    if (!p) return;
+    const { semesters, subjects } = Profiles.build(p, startKey, uid);
+    for (const t of state.todos) t.subjectId = null;
+    state.settings = { ...state.settings, profile: p.id, ectsGoal: p.ectsGoal, onboarded: true };
+    await DB.replaceAll({
+      semesters, subjects, todos: state.todos,
+      settings: Object.entries(state.settings).map(([key, value]) => ({ key, value }))
+    });
+    state.semesters = semesters;
+    state.subjects = subjects;
+  }
+
+  function viewWelcome() {
+    setTopbar('Notenkompass');
+    return `
+      <form class="welcome" id="welcome-form" onsubmit="return false">
+        <img src="icons/icon.svg" alt="" width="84" height="84">
+        <h1>Willkommen bei Notenkompass</h1>
+        <p class="muted">Wähle deinen Studiengang – deine Module mit ECTS werden automatisch angelegt. Alles bleibt nur auf diesem Gerät.</p>
+        <div class="welcome-body">
+          ${profilePickerHtml()}
+          <button type="button" class="btn primary block" data-action="apply-profile" style="margin-top:16px">Studiengang übernehmen</button>
+          <button type="button" class="btn block" data-action="skip-onboarding" style="margin-top:10px">Ohne Vorlage starten</button>
+        </div>
+      </form>`;
+  }
+
+  // ---------- Übersicht ----------
+  function backupState() {
+    const last = state.settings.lastBackup;
+    const hasData = state.subjects.length || state.semesters.length || state.todos.length;
+    if (!last) return { needed: !!hasData, days: null };
+    const days = daysBetween(last.slice(0, 10), todayISO());
+    return { needed: days > 14, days };
+  }
+
+  function viewOverview() {
+    setTopbar('Übersicht');
+    const sum = C.summarize(state.subjects);
+    const a = avgHtml(sum.average);
+    const goal = C.num(state.settings.ectsGoal) || 180;
+    const pct = Math.min(100, (sum.ects / goal) * 100);
+    const b = backupState();
+    let html = '';
+
+    if (b.needed) {
+      html += `<a class="banner" href="#/einstellungen" style="text-decoration:none">${ICON.warn}
+        <div class="grow"><strong>Backup empfohlen</strong><div class="small muted">${b.days === null ? 'Du hast noch kein Backup exportiert.' : `Letztes Backup vor ${b.days} Tagen.`}</div></div>${ICON.chev}</a>`;
+    }
+
+    html += `
+      <section class="card hero">
+        <div class="hero-label">Gesamtschnitt</div>
+        <div class="hero-value">
+          <span class="big" style="color:${sum.average === null ? 'var(--muted)' : C.gradeColor(sum.average)}">${a.main}</span>
+          ${a.exact ? `<span class="exact">${a.exact}</span>` : ''}
+        </div>
+        <div class="small muted">${sum.gradedCount
+          ? `aus ${sum.gradedCount} benoteten ${sum.gradedCount === 1 ? 'Fach' : 'Fächern'} · ${sum.gradedEcts} ECTS benotet`
+          : 'Noch keine bestandenen benoteten Fächer'}</div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">${ICON.ects}<span>ECTS-Fortschritt</span><span class="spacer"></span><span class="count">${sum.ects} / ${goal}</span></div>
+        <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="${goal}" aria-valuenow="${sum.ects}"><i style="width:${pct}%"></i></div>
+        <div class="small muted">${Math.round(pct)} % geschafft${sum.ects < goal ? ` · noch ${goal - sum.ects} ECTS` : ' · Ziel erreicht 🎉'}</div>
+      </section>`;
+
+    // Semesterübersicht
+    const sems = sortedSemesters();
+    html += `<section class="card"><div class="card-title">${ICON.cal}<span>Semester</span></div>`;
+    if (!sems.length) {
+      html += `<div class="empty" style="padding:16px"><p>Noch keine Semester angelegt.</p><a class="btn primary" href="#/faecher">Zu den Fächern</a></div>`;
+    } else {
+      html += '<div class="list">' + sems.map(sem => {
+        const s = C.summarize(subjectsOf(sem.id));
+        const av = avgHtml(s.average);
+        return `<a class="list-item" href="#/faecher/${esc(sem.id)}">
+          ${tile(s.average === null ? null : (state.settings.avgMode === 'exact' ? s.average : C.truncate1(s.average)))}
+          <div class="grow"><div class="title">${esc(sem.name)}</div><div class="sub">${subjectsOf(sem.id).length} Fächer · ${s.ects} ECTS</div></div>
+          <div class="right">Ø ${av.main}</div>${ICON.chev}</a>`;
+      }).join('') + '</div>';
+    }
+    html += '</section>';
+
+    // Zielrechner
+    const remainingDefault = Math.max(0, goal - sum.ects);
+    html += `
+      <section class="card">
+        <div class="card-title">${ICON.target}<span>Zielrechner</span></div>
+        <div class="two-col">
+          <label class="field"><span class="label">Wunschschnitt</span>
+            <input class="input" id="calc-wish" inputmode="decimal" placeholder="z. B. 1,9" value="${esc(state.settings.wish)}"></label>
+          <label class="field"><span class="label">Restliche benotete ECTS</span>
+            <input class="input" id="calc-rest" inputmode="numeric" placeholder="${remainingDefault}" value="${esc(state.settings.remainingOverride)}"></label>
+        </div>
+        <div class="hint" style="margin-top:-8px">Leer = alle noch fehlenden ECTS bis zum Ziel (${remainingDefault}). Unbenotete Module ggf. abziehen.</div>
+        <div id="calc-result">${goalResultHtml()}</div>
+      </section>`;
+
+    // Nächste To-dos
+    const open = sortedOpenTodos().slice(0, 4);
+    if (open.length) {
+      html += `<section class="card"><div class="card-title">${ICON.todo}<span>Nächste To-dos</span><span class="spacer"></span><a class="small" href="#/todos" style="color:var(--accent);text-decoration:none;font-weight:600">Alle</a></div>
+        <div class="list">${open.map(t => todoRow(t)).join('')}</div></section>`;
+    }
+    return html;
+  }
+
+  function goalResultHtml() {
+    const sum = C.summarize(state.subjects);
+    const goal = C.num(state.settings.ectsGoal) || 180;
+    const rest = C.num(state.settings.remainingOverride) ?? Math.max(0, goal - sum.ects);
+    const wish = state.settings.wish;
+    if (!String(wish).trim()) return `<div class="result muted small">Gib einen Wunschschnitt ein (1,0 – 4,0).</div>`;
+    const r = C.requiredAverage({ currentAverage: sum.average, gradedEcts: sum.gradedEcts, wish, remainingEcts: rest });
+    if (r.status === 'invalid') return `<div class="result small">Bitte einen Schnitt zwischen 1,0 und 4,0 und mehr als 0 restliche ECTS angeben.</div>`;
+    if (r.status === 'impossible') return `<div class="result">Leider nicht erreichbar – du bräuchtest <strong>${C.formatFixed(r.needed, 2)}</strong> in ${rest} ECTS (besser als 1,0).</div>`;
+    if (r.status === 'safe') return `<div class="result">Schon sicher: selbst mit lauter 4,0 in den restlichen ${rest} ECTS erreichst du ${esc(String(wish).replace('.', ','))}.</div>`;
+    const hint = state.settings.avgMode === 'truncate' ? '<div class="hint">Hinweis: Mit Abschneiden reicht schon ein exakter Schnitt knapp unter dem nächsten Zehntel.</div>' : '';
+    return `<div class="result">Benötigter Schnitt in den restlichen ${rest} ECTS:<br><strong style="color:${C.gradeColor(r.needed)}">${C.formatFixed(r.needed, 2)}</strong> oder besser</div>${hint}`;
+  }
+
+  // ---------- Fächer (Semester-Liste) ----------
+  function viewSubjects() {
+    setTopbar('Fächer', '', `<button class="icon-btn" data-action="add-semester" aria-label="Semester hinzufügen">${ICON.plus}<span class="small">Semester</span></button>`);
+    const sems = sortedSemesters();
+    if (!sems.length) {
+      return `<div class="empty">${ICON.cal}<h2>Noch keine Semester</h2><p>Lege dein erstes Semester an, z. B. „WiSe 25/26“.</p>
+        <button class="btn primary" data-action="add-semester">${ICON.plus} Semester anlegen</button></div>`;
+    }
+    return sems.map(sem => {
+      const subs = subjectsOf(sem.id);
+      const s = C.summarize(subs);
+      const av = avgHtml(s.average);
+      return `
+        <div class="section-head" id="sem-${esc(sem.id)}">
+          <div class="grow">
+            <h2>${esc(sem.name)}</h2>
+            <div class="meta">Ø ${av.main}${av.exact ? ` <span class="small">(${av.exact})</span>` : ''} · ${s.ects} ECTS · ${subs.length} ${subs.length === 1 ? 'Fach' : 'Fächer'}</div>
+          </div>
+          <button class="icon-btn" data-action="edit-semester" data-id="${esc(sem.id)}" aria-label="Semester bearbeiten">${ICON.edit}</button>
+        </div>
+        <div class="subject-grid">
+          ${subs.map(subjectCard).join('')}
+          <button class="subject-card add" data-action="add-subject" data-id="${esc(sem.id)}">${ICON.plus.replace('<svg', '<svg style="width:28px;height:28px;fill:currentColor"')}<span>Fach hinzufügen</span></button>
+        </div>`;
+    }).join('');
+  }
+
+  function subjectCard(s) {
+    const n = (s.parts || []).length;
+    return `<a class="subject-card" href="#/fach/${esc(s.id)}">
+      <div class="row">${subjectTile(s)}<span class="grow"></span>${statusBadge(s.status)}</div>
+      <div class="name">${esc(s.name)}</div>
+      <div class="meta"><span>${C.num(s.ects) || 0} ECTS</span>${s.type === 'ungraded' ? '<span>· unbenotet</span>' : n ? `<span>· ${n} Teilnote${n === 1 ? '' : 'n'}</span>` : ''}${C.num(s.directGrade) !== null ? '<span>· direkt</span>' : ''}</div>
+    </a>`;
+  }
+
+  // ---------- Fach-Detail ----------
+  function viewSubject(r) {
+    const s = subjectById(r.id);
+    if (!s) {
+      setTopbar('Fach', `<button class="icon-btn" data-action="back" data-fallback="#/faecher">${ICON.back}</button>`);
+      return `<div class="empty"><p>Dieses Fach gibt es nicht mehr.</p><a class="btn" href="#/faecher">Zu den Fächern</a></div>`;
+    }
+    const sem = semesterById(s.semesterId);
+    setTopbar(s.name,
+      `<button class="icon-btn" data-action="back" data-fallback="#/faecher/${esc(s.semesterId)}" aria-label="Zurück">${ICON.back}</button>`,
+      `<button class="icon-btn" data-action="edit-subject" data-id="${esc(s.id)}" aria-label="Fach bearbeiten">${ICON.edit}</button>`);
+
+    const g = C.subjectGrade(s);
+    const src = C.gradeSource(s);
+    const srcText = {
+      ungraded: 'Unbenotet – zählt nur zu den ECTS',
+      direct: 'Direkt eingetragen (überschreibt die Teilnoten)',
+      none: 'Noch keine Note',
+      weighted: 'Gewichteter Durchschnitt der Teilnoten',
+      equal: 'Durchschnitt der Teilnoten (alle gleich gewichtet)'
+    }[src];
+    const failedByGrade = s.type !== 'ungraded' && g !== null && g > C.PASS_LIMIT;
+
+    let html = `
+      <section class="card">
+        <div class="row" style="align-items:flex-start">
+          <div class="grow">
+            <div class="muted small">${esc(sem ? sem.name : '')}</div>
+            <div class="hero-label" style="margin-top:6px">Fachnote</div>
+            <div style="font-size:40px;font-weight:700;line-height:1.1;color:${g === null ? 'var(--muted)' : C.gradeColor(g)}">${s.type === 'ungraded' ? '—' : C.formatGrade(g)}</div>
+            <div class="small muted">${srcText}</div>
+          </div>
+          <div style="text-align:right">
+            <div style="font-size:28px;font-weight:700">${C.num(s.ects) || 0}</div>
+            <div class="small muted">ECTS</div>
+          </div>
+        </div>
+        ${failedByGrade ? `<div class="banner" style="margin:12px 0 0">${ICON.warn}<div class="small">Note schlechter als 4,0 – das Fach zählt als nicht bestanden (keine ECTS, nicht im Schnitt).</div></div>` : ''}
+        <div style="margin-top:14px">${seg('quick-status', Object.entries(C.STATUS), s.status, `data-change="subject-status" data-id="${esc(s.id)}"`)}</div>
+      </section>`;
+
+    // Teilnoten
+    if (s.type !== 'ungraded') {
+      const parts = s.parts || [];
+      html += `<section class="card">
+        <div class="card-title">${ICON.grade}<span>Teilnoten</span><span class="count">(${parts.length})</span><span class="spacer"></span>
+          <button class="btn small primary" data-action="add-part" data-id="${esc(s.id)}">${ICON.plus} Teilnote</button></div>`;
+      if (parts.length) {
+        html += `<div class="chips" style="margin-bottom:10px">${parts.map((p, i) =>
+          `<span class="tile chip-tile" style="--c:${C.gradeColor(C.num(p.grade))}">${gradeLabel(C.num(p.grade))}<sup>${i + 1}</sup></span>`).join('')}</div>`;
+        html += '<div class="list">' + parts.map(p => `
+          <button class="list-item" data-action="edit-part" data-id="${esc(s.id)}" data-part="${esc(p.id)}">
+            ${tile(C.num(p.grade))}
+            <div class="grow"><div class="title">${esc(p.label || 'Teilnote')}</div>
+              <div class="sub">${C.num(p.weight) !== null ? `<span>${C.formatGrade(C.num(p.weight))} %</span>` : '<span>ohne Gewichtung</span>'}${p.date ? `<span>· ${fmtDate(p.date)}</span>` : ''}</div></div>
+            ${ICON.chev}
+          </button>`).join('') + '</div>';
+        if (src === 'direct') html += `<div class="hint">Die Teilnoten werden ignoriert, solange eine Fachnote direkt eingetragen ist.</div>`;
+      } else {
+        html += `<div class="muted small">Noch keine Teilnoten. Füge z. B. Kurzklausuren oder Hausarbeiten hinzu – oder trage die Fachnote direkt über ✎ ein.</div>`;
+      }
+      html += '</section>';
+    }
+
+    // Notizen
+    const notes = [...(s.notes || [])].sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || '').localeCompare(a.createdAt || ''));
+    html += `<section class="card">
+      <div class="card-title">${ICON.note}<span>Notizen</span><span class="count">(${notes.length})</span><span class="spacer"></span>
+        <button class="btn small" data-action="add-note" data-id="${esc(s.id)}">${ICON.plus} Notiz</button></div>
+      ${notes.length ? '<div class="list">' + notes.map(n => `
+        <button class="list-item" data-action="edit-note" data-id="${esc(s.id)}" data-note="${esc(n.id)}">
+          <div class="grow"><div class="sub">${fmtDate(n.date)}</div><div class="note-text">${esc(n.text)}</div></div>${ICON.chev}
+        </button>`).join('') + '</div>' : '<div class="muted small">Keine Notizen.</div>'}
+    </section>`;
+
+    // To-dos zum Fach
+    const todos = sortTodos(state.todos.filter(t => t.subjectId === s.id));
+    html += `<section class="card">
+      <div class="card-title">${ICON.todo}<span>To-dos</span><span class="count">(${todos.filter(t => !t.done).length} offen)</span><span class="spacer"></span>
+        <button class="btn small" data-action="add-todo" data-subject="${esc(s.id)}">${ICON.plus} To-do</button></div>
+      ${todos.length ? '<div class="list">' + todos.map(t => todoRow(t, true)).join('') + '</div>' : '<div class="muted small">Keine To-dos für dieses Fach.</div>'}
+    </section>`;
+
+    html += `<button class="btn danger block" data-action="delete-subject" data-id="${esc(s.id)}">Fach löschen</button>`;
+    return html;
+  }
+
+  // ---------- To-dos ----------
+  function sortTodos(list) {
+    return [...list].sort((a, b) => {
+      if (a.done !== b.done) return a.done ? 1 : -1;
+      if (a.done) return (b.doneAt || '').localeCompare(a.doneAt || '');
+      if (a.due && b.due) return a.due.localeCompare(b.due) || (a.createdAt || '').localeCompare(b.createdAt || '');
+      if (a.due) return -1;
+      if (b.due) return 1;
+      return (a.createdAt || '').localeCompare(b.createdAt || '');
+    });
+  }
+  const sortedOpenTodos = () => sortTodos(state.todos.filter(t => !t.done));
+
+  function dueInfo(t) {
+    if (!t.due) return '';
+    const d = daysBetween(todayISO(), t.due);
+    if (t.done) return `<span class="due">${fmtDate(t.due)}</span>`;
+    if (d < 0) return `<span class="due overdue">überfällig · ${fmtDate(t.due)}</span>`;
+    if (d === 0) return `<span class="due today">heute fällig</span>`;
+    if (d === 1) return `<span class="due">morgen</span>`;
+    return `<span class="due">${fmtDate(t.due)}${d <= 7 ? ` · in ${d} Tagen` : ''}</span>`;
+  }
+
+  function todoRow(t, hideSubject) {
+    const sub = t.subjectId ? subjectById(t.subjectId) : null;
+    const overdue = !t.done && t.due && t.due < todayISO();
+    return `<div class="list-item todo ${t.done ? 'done' : ''} ${overdue ? 'overdue-row' : ''}">
+      <button class="check ${t.done ? 'on' : ''}" data-action="toggle-todo" data-id="${esc(t.id)}" aria-label="${t.done ? 'Als offen markieren' : 'Abhaken'}">${ICON.check}</button>
+      <button class="grow" data-action="edit-todo" data-id="${esc(t.id)}" style="border:0;background:none;text-align:left;padding:4px 0;color:inherit">
+        <div class="title">${esc(t.title)}</div>
+        <div class="sub">${dueInfo(t)}${sub && !hideSubject ? `<span class="tag">${esc(sub.name)}</span>` : ''}</div>
+      </button>
+    </div>`;
+  }
+
+  function viewTodos() {
+    setTopbar('To-dos', '', `<button class="icon-btn" data-action="add-todo" aria-label="To-do hinzufügen">${ICON.plus}</button>`);
+    const open = sortedOpenTodos();
+    const done = sortTodos(state.todos.filter(t => t.done));
+    if (!state.todos.length) {
+      return `<div class="empty">${ICON.todo}<h2>Keine Aufgaben</h2><p>Halte Abgaben, Lernziele und Prüfungstermine fest.</p>
+        <button class="btn primary" data-action="add-todo">${ICON.plus} To-do anlegen</button></div>`;
+    }
+    const overdue = open.filter(t => t.due && t.due < todayISO()).length;
+    let html = '';
+    if (overdue) html += `<div class="banner" style="background:rgba(239,75,63,.12)">${ICON.warn.replace('<svg', '<svg style="fill:var(--danger)"')}<div><strong>${overdue} überfällig</strong></div></div>`;
+    html += `<section class="card"><div class="card-title"><span>Offen</span><span class="count">(${open.length})</span></div>
+      ${open.length ? `<div class="list">${open.map(t => todoRow(t)).join('')}</div>` : '<div class="muted small">Alles erledigt 🎉</div>'}</section>`;
+    if (done.length) {
+      html += `<section class="card"><div class="card-title"><span>Erledigt</span><span class="count">(${done.length})</span><span class="spacer"></span>
+        <button class="btn small danger" data-action="clear-done">Erledigte löschen</button></div>
+        <div class="list">${done.map(t => todoRow(t)).join('')}</div></section>`;
+    }
+    return html;
+  }
+
+  function updateTodoBadge() {
+    const n = state.todos.filter(t => !t.done && t.due && t.due <= todayISO()).length;
+    const b = $('#todo-badge');
+    b.hidden = !n;
+    b.textContent = n;
+  }
+
+  // ---------- Einstellungen ----------
+  function viewSettings() {
+    setTopbar('Einstellungen');
+    const s = state.settings;
+    const b = backupState();
+    const lastTxt = s.lastBackup ? `${fmtDate(s.lastBackup)} (${b.days === 0 ? 'heute' : b.days === 1 ? 'gestern' : `vor ${b.days} Tagen`})` : 'noch nie';
+    const persistTxt = state.persisted === true
+      ? 'Dauerhafter Speicher ist aktiv – der Browser löscht die Daten nicht automatisch.'
+      : state.persisted === false
+        ? 'Dauerhafter Speicher wurde (noch) nicht gewährt. Tipp: App zum Home-Bildschirm hinzufügen und regelmäßig ein Backup exportieren.'
+        : 'Dieser Browser unterstützt keine Anfrage für dauerhaften Speicher.';
+
+    return `
+      <section class="card">
+        <div class="card-title">${ICON.gear}<span>Darstellung</span></div>
+        ${seg('theme', [['system', 'System'], ['light', 'Hell'], ['dark', 'Dunkel']], s.theme, 'data-setting="theme"')}
+      </section>
+
+      <section class="card">
+        <div class="card-title">${ICON.grade}<span>Anzeige des Schnitts</span></div>
+        ${seg('avgMode', [['truncate', 'Abschneiden (2,3)'], ['exact', 'Exakt (2,38)']], s.avgMode, 'data-setting="avgMode"')}
+        <div class="hint">Abschneiden nach der ersten Nachkommastelle, wie in vielen Prüfungsordnungen üblich. Der exakte Wert wird dann klein daneben angezeigt.</div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">${ICON.ects}<span>ECTS-Ziel</span></div>
+        <label class="field" style="margin:0"><span class="label">Benötigte ECTS für den Abschluss</span>
+          <input class="input" type="number" inputmode="numeric" min="1" max="999" step="1" value="${esc(s.ectsGoal)}" data-setting="ectsGoal"></label>
+        <div class="hint">Bachelor meist 180 oder 210, Master meist 120.</div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">${ICON.cal}<span>Studiengang</span></div>
+        <div class="small" style="margin-bottom:12px">${(() => {
+          const p = Profiles.list.find(x => x.id === s.profile);
+          return p ? `Vorlage: <strong>${esc(p.name)} (${esc(p.degree)})</strong><div class="hint">${esc(p.source)}</div>` : 'Keine Vorlage geladen.';
+        })()}</div>
+        <button class="btn block" data-action="load-profile">Studiengang-Vorlage laden</button>
+      </section>
+
+      <section class="card">
+        <div class="card-title">${ICON.save}<span>Datensicherung</span></div>
+        ${b.needed
+          ? `<div class="banner">${ICON.warn}<div class="small"><strong>Zeit für ein Backup.</strong> ${s.lastBackup ? 'Dein letztes Backup ist älter als 14 Tage.' : 'Du hast noch kein Backup exportiert.'}</div></div>`
+          : s.lastBackup ? `<div class="banner ok">${ICON.ok}<div class="small">Backup ist aktuell.</div></div>` : ''}
+        <div class="small" style="margin-bottom:12px">Letztes Backup: <strong>${lastTxt}</strong></div>
+        <div class="btn-row">
+          <button class="btn primary" data-action="export">${ICON.save} Exportieren</button>
+          <button class="btn" data-action="import">${ICON.upload} Importieren</button>
+        </div>
+        <div class="hint">Alle Daten liegen nur auf diesem Gerät. Exportiere die JSON-Datei z. B. in die Dateien-App oder in eine Cloud.</div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">${ICON.info}<span>Speicher</span></div>
+        <div class="small">${persistTxt}</div>
+        ${state.persisted === false ? `<button class="btn small" style="margin-top:10px" data-action="persist">Erneut anfragen</button>` : ''}
+      </section>
+
+      <section class="card">
+        <div class="card-title">${ICON.info}<span>Über</span></div>
+        <div class="small muted" style="margin-bottom:12px">Notenkompass ${APP_VERSION} · ${state.semesters.length} Semester · ${state.subjects.length} Fächer · ${state.todos.length} To-dos</div>
+        <button class="btn danger block" data-action="wipe">Alle Daten löschen</button>
+      </section>`;
+  }
+
+  function applyTheme() {
+    const t = state.settings.theme;
+    if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
+    else delete document.documentElement.dataset.theme;
+    const dark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+    document.querySelectorAll('meta[name="theme-color"]').forEach(m => m.setAttribute('content', dark ? '#101114' : '#f2f2f7'));
+  }
+
+  // ---------- Formulare ----------
+  function semesterForm(sem) {
+    const isNew = !sem;
+    openSheet({
+      title: isNew ? 'Neues Semester' : 'Semester bearbeiten',
+      body: `<label class="field"><span class="label">Name</span>
+        <input class="input" name="name" required maxlength="60" placeholder="z. B. WiSe 25/26" value="${esc(sem?.name || '')}"></label>
+        ${isNew ? '' : `<div class="hint">Beim Löschen werden auch alle ${subjectsOf(sem.id).length} Fächer dieses Semesters gelöscht.</div>`}`,
+      onSubmit: async fd => {
+        const name = String(fd.get('name') || '').trim();
+        if (!name) { toast('Bitte einen Namen eingeben'); return false; }
+        const obj = sem || { id: uid(), createdAt: new Date().toISOString(), order: Math.max(0, ...state.semesters.map(x => x.order || 0)) + 1 };
+        obj.name = name;
+        await DB.put('semesters', obj);
+        if (isNew) state.semesters.push(obj);
+      },
+      onDelete: isNew ? null : async () => {
+        const subs = subjectsOf(sem.id);
+        const ok = await confirmDialog('Semester löschen?', `„${sem.name}“ und ${subs.length} ${subs.length === 1 ? 'Fach' : 'Fächer'} (inkl. Teilnoten und Notizen) werden gelöscht. Zugeordnete To-dos bleiben ohne Fach erhalten.`);
+        if (!ok) return false;
+        const ids = subs.map(s => s.id);
+        await DB.remove('subjects', ids);
+        await DB.remove('semesters', sem.id);
+        for (const t of state.todos.filter(t => ids.includes(t.subjectId))) { t.subjectId = null; await DB.put('todos', t); }
+        state.subjects = state.subjects.filter(s => !ids.includes(s.id));
+        state.semesters = state.semesters.filter(s => s.id !== sem.id);
+        toast('Semester gelöscht');
+        return true;
+      },
+      deleteLabel: 'Semester löschen'
+    });
+  }
+
+  function subjectForm(subject, semesterId) {
+    const isNew = !subject;
+    const s = subject || { type: 'graded', status: 'running', ects: '', semesterId };
+    const semOpts = sortedSemesters().map(x => `<option value="${esc(x.id)}" ${x.id === s.semesterId ? 'selected' : ''}>${esc(x.name)}</option>`).join('');
+    const { form } = openSheet({
+      title: isNew ? 'Neues Fach' : 'Fach bearbeiten',
+      body: `
+        <label class="field"><span class="label">Name</span>
+          <input class="input" name="name" required maxlength="80" placeholder="z. B. Mathematik I" value="${esc(s.name || '')}"></label>
+        <div class="two-col">
+          <label class="field"><span class="label">ECTS</span>
+            <input class="input" name="ects" type="number" inputmode="decimal" min="0" max="60" step="0.5" placeholder="5" value="${esc(s.ects ?? '')}"></label>
+          <label class="field"><span class="label">Semester</span>
+            <select class="input" name="semesterId">${semOpts}</select></label>
+        </div>
+        <div class="field"><span class="label">Typ</span>${seg('type', [['graded', 'benotet'], ['ungraded', 'unbenotet (nur ECTS)']], s.type)}</div>
+        <div class="field"><span class="label">Status</span>${seg('status', Object.entries(C.STATUS), s.status)}</div>
+        <div class="field" data-graded-only><span class="label">Fachnote direkt eintragen (optional, überschreibt Teilnoten)</span>
+          ${gradePicker('directGrade', s.directGrade, true)}</div>`,
+      onSubmit: async fd => {
+        const name = String(fd.get('name') || '').trim();
+        if (!name) { toast('Bitte einen Namen eingeben'); return false; }
+        const obj = subject || { id: uid(), createdAt: new Date().toISOString(), parts: [], notes: [] };
+        obj.name = name;
+        obj.ects = C.num(fd.get('ects')) ?? 0;
+        obj.semesterId = fd.get('semesterId');
+        obj.type = fd.get('type') === 'ungraded' ? 'ungraded' : 'graded';
+        obj.status = fd.get('status') || 'running';
+        obj.directGrade = obj.type === 'graded' ? C.num(fd.get('directGrade')) : null;
+        await saveSubject(obj);
+        if (isNew) { state.subjects.push(obj); toast('Fach angelegt'); }
+      },
+      onDelete: isNew ? null : () => deleteSubject(subject),
+      deleteLabel: 'Fach löschen'
+    });
+    const sync = () => {
+      const type = form.querySelector('input[name="type"]:checked');
+      form.querySelector('[data-graded-only]').hidden = type && type.value === 'ungraded';
+    };
+    form.addEventListener('change', sync);
+    sync();
+  }
+
+  async function deleteSubject(s) {
+    const ok = await confirmDialog('Fach löschen?', `„${s.name}“ mit allen Teilnoten und Notizen wird gelöscht. Zugeordnete To-dos bleiben ohne Fach erhalten.`);
+    if (!ok) return false;
+    await DB.remove('subjects', s.id);
+    for (const t of state.todos.filter(t => t.subjectId === s.id)) { t.subjectId = null; await DB.put('todos', t); }
+    state.subjects = state.subjects.filter(x => x.id !== s.id);
+    toast('Fach gelöscht');
+    if (parseRoute().name === 'subject') location.replace('#/faecher/' + s.semesterId);
+    return true;
+  }
+
+  function partForm(subject, part) {
+    const isNew = !part;
+    const p = part || { label: `Teilleistung ${(subject.parts || []).length + 1}`, date: todayISO() };
+    openSheet({
+      title: isNew ? 'Neue Teilnote' : 'Teilnote bearbeiten',
+      body: `
+        <label class="field"><span class="label">Bezeichnung</span>
+          <input class="input" name="label" maxlength="60" placeholder="z. B. Kurzklausur 1" value="${esc(p.label || '')}"></label>
+        <div class="field"><span class="label">Note</span>${gradePicker('grade', p.grade, false)}</div>
+        <div class="two-col">
+          <label class="field"><span class="label">Gewichtung in % (optional)</span>
+            <input class="input" name="weight" type="number" inputmode="decimal" min="0" max="100" step="any" placeholder="gleich" value="${esc(p.weight ?? '')}"></label>
+          <label class="field"><span class="label">Datum</span>
+            <input class="input" name="date" type="date" value="${esc(p.date || '')}"></label>
+        </div>
+        <div class="hint">Ohne Gewichtung zählen alle Teilnoten gleich. Fehlt sie nur bei einigen, teilen diese sich den Rest bis 100 %.</div>`,
+      onSubmit: async fd => {
+        const grade = C.num(fd.get('grade'));
+        if (grade === null) { toast('Bitte eine Note auswählen'); return false; }
+        const obj = part || { id: uid() };
+        obj.label = String(fd.get('label') || '').trim() || 'Teilnote';
+        obj.grade = grade;
+        obj.weight = C.num(fd.get('weight'));
+        obj.date = fd.get('date') || '';
+        subject.parts = subject.parts || [];
+        if (isNew) subject.parts.push(obj);
+        await saveSubject(subject);
+      },
+      onDelete: isNew ? null : async () => {
+        if (!await confirmDialog('Teilnote löschen?', `„${p.label}“ (${gradeLabel(p.grade)}) wird gelöscht.`)) return false;
+        subject.parts = subject.parts.filter(x => x.id !== part.id);
+        await saveSubject(subject);
+        return true;
+      }
+    });
+  }
+
+  function noteForm(subject, note) {
+    const isNew = !note;
+    const n = note || { date: todayISO(), text: '' };
+    openSheet({
+      title: isNew ? 'Neue Notiz' : 'Notiz bearbeiten',
+      body: `
+        <label class="field"><span class="label">Notiz</span>
+          <textarea class="input" name="text" maxlength="1000" placeholder="z. B. Klausur: Kapitel 1–5, Formelsammlung erlaubt">${esc(n.text)}</textarea></label>
+        <label class="field"><span class="label">Datum</span>
+          <input class="input" name="date" type="date" value="${esc(n.date || '')}"></label>`,
+      onSubmit: async fd => {
+        const text = String(fd.get('text') || '').trim();
+        if (!text) { toast('Bitte einen Text eingeben'); return false; }
+        const obj = note || { id: uid(), createdAt: new Date().toISOString() };
+        obj.text = text;
+        obj.date = fd.get('date') || todayISO();
+        subject.notes = subject.notes || [];
+        if (isNew) subject.notes.push(obj);
+        await saveSubject(subject);
+      },
+      onDelete: isNew ? null : async () => {
+        if (!await confirmDialog('Notiz löschen?', 'Diese Notiz wird gelöscht.')) return false;
+        subject.notes = subject.notes.filter(x => x.id !== note.id);
+        await saveSubject(subject);
+        return true;
+      }
+    });
+  }
+
+  function todoForm(todo, presetSubject) {
+    const isNew = !todo;
+    const t = todo || { title: '', due: '', subjectId: presetSubject || '' };
+    let opts = '<option value="">– kein Fach –</option>';
+    for (const sem of sortedSemesters()) {
+      const subs = subjectsOf(sem.id);
+      if (!subs.length) continue;
+      opts += `<optgroup label="${esc(sem.name)}">${subs.map(s => `<option value="${esc(s.id)}" ${s.id === t.subjectId ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</optgroup>`;
+    }
+    openSheet({
+      title: isNew ? 'Neues To-do' : 'To-do bearbeiten',
+      body: `
+        <label class="field"><span class="label">Titel</span>
+          <input class="input" name="title" required maxlength="120" placeholder="z. B. Übungsblatt 3 abgeben" value="${esc(t.title)}"></label>
+        <div class="two-col">
+          <label class="field"><span class="label">Fällig am (optional)</span>
+            <input class="input" name="due" type="date" value="${esc(t.due || '')}"></label>
+          <label class="field"><span class="label">Fach (optional)</span>
+            <select class="input" name="subjectId">${opts}</select></label>
+        </div>`,
+      onSubmit: async fd => {
+        const title = String(fd.get('title') || '').trim();
+        if (!title) { toast('Bitte einen Titel eingeben'); return false; }
+        const obj = todo || { id: uid(), createdAt: new Date().toISOString(), done: false };
+        obj.title = title;
+        obj.due = fd.get('due') || '';
+        obj.subjectId = fd.get('subjectId') || null;
+        await DB.put('todos', obj);
+        if (isNew) state.todos.push(obj);
+      },
+      onDelete: isNew ? null : async () => {
+        if (!await confirmDialog('To-do löschen?', `„${t.title}“ wird gelöscht.`)) return false;
+        await DB.remove('todos', todo.id);
+        state.todos = state.todos.filter(x => x.id !== todo.id);
+        return true;
+      }
+    });
+  }
+
+  // ---------- Export / Import ----------
+  async function exportData() {
+    const now = new Date().toISOString();
+    const data = {
+      app: 'notenkompass',
+      format: 1,
+      exportedAt: now,
+      semesters: state.semesters,
+      subjects: state.subjects,
+      todos: state.todos,
+      settings: Object.fromEntries(Object.entries(state.settings).filter(([k]) => k !== 'lastBackup'))
+    };
+    const json = JSON.stringify(data, null, 2);
+    const fileName = `notenkompass-backup-${todayISO()}.json`;
+    const blob = new Blob([json], { type: 'application/json' });
+
+    const isTouch = matchMedia('(pointer: coarse)').matches;
+    let shared = false;
+    if (isTouch && navigator.canShare) {
+      try {
+        const file = new File([blob], fileName, { type: 'application/json' });
+        if (navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: 'Notenkompass-Backup' });
+          shared = true;
+        }
+      } catch (err) {
+        if (err && err.name === 'AbortError') return; // abgebrochen
+      }
+    }
+    if (!shared) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = fileName;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+    }
+    await saveSetting('lastBackup', now);
+    toast('Backup exportiert');
+    render();
+  }
+
+  async function importFile(file) {
+    let data;
+    try { data = JSON.parse(await file.text()); }
+    catch { toast('Die Datei ist kein gültiges JSON.'); return; }
+    if (!data || !Array.isArray(data.semesters) || !Array.isArray(data.subjects) || !Array.isArray(data.todos)) {
+      toast('Das ist keine Notenkompass-Sicherung.'); return;
+    }
+    const ok = await confirmDialog('Daten überschreiben?',
+      `Alle aktuellen Daten auf diesem Gerät werden ersetzt durch:\n${data.semesters.length} Semester · ${data.subjects.length} ${data.subjects.length === 1 ? 'Fach' : 'Fächer'} · ${data.todos.length} To-do${data.todos.length === 1 ? '' : 's'}` +
+      (data.exportedAt ? `\n(Backup vom ${fmtDate(data.exportedAt)})` : '') + '\n\nDas kann nicht rückgängig gemacht werden.', 'Überschreiben');
+    if (!ok) return;
+    const settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}), lastBackup: data.exportedAt || state.settings.lastBackup };
+    await DB.replaceAll({
+      semesters: data.semesters,
+      subjects: data.subjects.map(s => ({ parts: [], notes: [], ...s })),
+      todos: data.todos,
+      settings: Object.entries(settings).map(([key, value]) => ({ key, value }))
+    });
+    await loadState();
+    applyTheme();
+    toast('Daten importiert');
+    location.hash = '#/';
+    render();
+  }
+
+  // ---------- Aktionen ----------
+  const actions = {
+    back: el => goBack(el.dataset.fallback || '#/'),
+    'add-semester': () => semesterForm(null),
+    'edit-semester': el => semesterForm(semesterById(el.dataset.id)),
+    'add-subject': el => subjectForm(null, el.dataset.id),
+    'edit-subject': el => subjectForm(subjectById(el.dataset.id)),
+    'delete-subject': async el => { if (await deleteSubject(subjectById(el.dataset.id))) render(); },
+    'add-part': el => partForm(subjectById(el.dataset.id), null),
+    'edit-part': el => { const s = subjectById(el.dataset.id); partForm(s, s.parts.find(p => p.id === el.dataset.part)); },
+    'add-note': el => noteForm(subjectById(el.dataset.id), null),
+    'edit-note': el => { const s = subjectById(el.dataset.id); noteForm(s, s.notes.find(n => n.id === el.dataset.note)); },
+    'add-todo': el => todoForm(null, el.dataset.subject),
+    'edit-todo': el => todoForm(state.todos.find(t => t.id === el.dataset.id)),
+    'toggle-todo': async el => {
+      const t = state.todos.find(x => x.id === el.dataset.id);
+      t.done = !t.done;
+      t.doneAt = t.done ? new Date().toISOString() : null;
+      await DB.put('todos', t);
+      render();
+    },
+    'clear-done': async () => {
+      const done = state.todos.filter(t => t.done);
+      if (!await confirmDialog('Erledigte löschen?', `${done.length} erledigte ${done.length === 1 ? 'Aufgabe wird' : 'Aufgaben werden'} gelöscht.`)) return;
+      await DB.remove('todos', done.map(t => t.id));
+      state.todos = state.todos.filter(t => !t.done);
+      render();
+    },
+    'apply-profile': async el => {
+      const form = el.closest('form');
+      await applyProfile(form.querySelector('input[name="profile"]:checked').value, form.querySelector('[name="start"]').value);
+      toast('Studiengang angelegt');
+      location.hash = '#/faecher';
+      render();
+    },
+    'skip-onboarding': async () => { await saveSetting('onboarded', true); render(); },
+    'load-profile': () => openSheet({
+      title: 'Studiengang-Vorlage',
+      submitLabel: 'Laden',
+      body: profilePickerHtml(),
+      onSubmit: async fd => {
+        if (state.semesters.length || state.subjects.length) {
+          const ok = await confirmDialog('Fächer ersetzen?',
+            `Deine ${state.semesters.length} Semester und ${state.subjects.length} Fächer inkl. Noten und Notizen werden durch die Vorlage ersetzt. To-dos bleiben erhalten (ohne Fach-Zuordnung).`, 'Ersetzen');
+          if (!ok) return false;
+        }
+        await applyProfile(fd.get('profile'), fd.get('start'));
+        toast('Studiengang geladen');
+        location.hash = '#/faecher';
+      }
+    }),
+    export: () => exportData(),
+    import: () => { const inp = $('#import-file'); inp.value = ''; inp.click(); },
+    persist: async () => { await requestPersist(); render(); },
+    wipe: async () => {
+      if (!await confirmDialog('Alle Daten löschen?', 'Alle Semester, Fächer, Noten, Notizen und To-dos werden von diesem Gerät gelöscht. Exportiere vorher ein Backup!', 'Alles löschen')) return;
+      state.settings = { ...state.settings, onboarded: false, profile: null };
+      await DB.replaceAll({ semesters: [], subjects: [], todos: [], settings: Object.entries(state.settings).map(([key, value]) => ({ key, value })) });
+      state.semesters = []; state.subjects = []; state.todos = [];
+      toast('Alle Daten gelöscht');
+      render();
+    }
+  };
+
+  document.addEventListener('click', e => {
+    const el = e.target.closest('[data-action]');
+    if (!el || !actions[el.dataset.action]) return;
+    e.preventDefault();
+    Promise.resolve(actions[el.dataset.action](el, e)).catch(err => { console.error(err); toast('Fehler: ' + err.message); });
+  });
+
+  document.addEventListener('change', async e => {
+    const el = e.target;
+    if (el.name === 'profile') {
+      // Studienbeginn passend zum regulären Start des Studiengangs vorschlagen
+      const p = Profiles.list.find(x => x.id === el.value);
+      const sel = el.form && el.form.querySelector('[name="start"]');
+      if (p && sel) sel.value = defaultStart(p);
+    } else if (el.dataset.setting) {
+      const key = el.dataset.setting;
+      let value = el.value;
+      if (key === 'ectsGoal') value = Math.max(1, Math.round(C.num(value) || 180));
+      await saveSetting(key, value);
+      if (key === 'theme') applyTheme();
+      render();
+    } else if (el.dataset.change === 'subject-status') {
+      const s = subjectById(el.dataset.id);
+      s.status = el.value;
+      await saveSubject(s);
+      render();
+    }
+  });
+
+  document.addEventListener('input', e => {
+    if (e.target.id === 'calc-wish' || e.target.id === 'calc-rest') {
+      state.settings[e.target.id === 'calc-wish' ? 'wish' : 'remainingOverride'] = e.target.value;
+      $('#calc-result').innerHTML = goalResultHtml();
+      clearTimeout(e.target._t);
+      e.target._t = setTimeout(() => saveSetting(e.target.id === 'calc-wish' ? 'wish' : 'remainingOverride', e.target.value), 400);
+    }
+  });
+
+  $('#import-file').addEventListener('change', e => {
+    const f = e.target.files && e.target.files[0];
+    if (f) importFile(f);
+  });
+
+  matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyTheme);
+
+  // ---------- Speicher ----------
+  async function requestPersist() {
+    if (!navigator.storage || !navigator.storage.persist) { state.persisted = null; return; }
+    try {
+      state.persisted = (await navigator.storage.persisted()) || (await navigator.storage.persist());
+    } catch { state.persisted = false; }
+  }
+
+  async function loadState() {
+    const data = await DB.loadAll();
+    state.semesters = data.semesters;
+    state.subjects = data.subjects;
+    state.todos = data.todos;
+    state.settings = { ...DEFAULT_SETTINGS };
+    for (const { key, value } of data.settings) state.settings[key] = value;
+  }
+
+  // ---------- Service Worker ----------
+  function registerSW() {
+    if (!('serviceWorker' in navigator) || !/^https?:$/.test(location.protocol)) return;
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.register('sw.js').catch(err => console.warn('SW-Registrierung fehlgeschlagen', err));
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (hadController) toast('Neue Version verfügbar', { label: 'Neu laden', onClick: () => location.reload() });
+    });
+  }
+
+  // ---------- Start ----------
+  async function init() {
+    try {
+      await loadState();
+    } catch (err) {
+      console.error(err);
+      $('#view').innerHTML = `<div class="empty"><h2>Speicher nicht verfügbar</h2><p>IndexedDB konnte nicht geöffnet werden (privater Modus?).</p></div>`;
+      return;
+    }
+    applyTheme();
+    navStack.push(location.hash || '#/');
+    render();
+    requestPersist().then(() => { if (parseRoute().name === 'settings') render(); });
+    registerSW();
+  }
+
+  // Für Tests/Debugging
+  window.Notenkompass = { state, render };
+  init();
+})();
