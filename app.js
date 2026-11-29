@@ -509,9 +509,12 @@
 
   function shareCardHtml() {
     return `<section class="card share-card">
-      <div class="row"><div class="grow"><strong>Gefällt dir Notenkompass?</strong>
-        <div class="small muted">Empfiehl die App deinen Kommiliton:innen weiter.</div></div>
-        <button class="btn primary small" data-action="share-app">${ICON.upload} Teilen</button></div>
+      <strong>Gefällt dir Notenkompass?</strong>
+      <div class="small muted">Empfiehl die App weiter oder sag, was besser werden soll.</div>
+      <div class="btn-row" style="margin-top:12px">
+        <button class="btn primary small" data-action="share-app">${ICON.upload} Teilen</button>
+        ${FEEDBACK_URL ? `<button class="btn small" data-action="feedback">${ICON.note} Bewerten & Feedback</button>` : ''}
+      </div>
     </section>`;
   }
 
