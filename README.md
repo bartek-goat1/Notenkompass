@@ -12,7 +12,7 @@ Notenrechner fürs Studium als Web-App (PWA): Noten, ECTS und To-dos im Blick �
 - ECTS-gewichteter Gesamt- und Semesterschnitt (abgeschnitten oder exakt)
 - ECTS-Fortschritt und Zielrechner: Welchen Schnitt brauche ich noch für meine Wunschnote?
 - Notizen und To-dos pro Fach, überfällige Aufgaben werden hervorgehoben
-- Vorlagen für **Mechatronik** und **Elektrotechnik und Informationstechnik** (B. Sc., LUH, PO 2025) mit allen Modulen
+- Vorlagen mit allen Modulen für 8 Bachelorstudiengänge der LUH: Bau- und Umweltingenieurwesen, Elektrotechnik und Informationstechnik, Energietechnik, Geodäsie und Geoinformatik, Maschinenbau, Mechatronik, Wirtschaftsingenieurwesen, Wirtschaftswissenschaft
 - Hell- und Dunkelmodus, Export/Import als JSON-Backup
 
 ## Installieren

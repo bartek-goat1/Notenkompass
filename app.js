@@ -259,17 +259,15 @@
   }
 
   function profilePickerHtml() {
-    const first = Profiles.list[0];
-    const start = defaultStart(first);
+    const start = defaultStart({ startTerm: 'WiSe' });
     return `
       <div class="profile-list" role="radiogroup">
-        ${Profiles.list.map((p, i) => `
+        ${Profiles.list.map(p => `
           <label class="profile-card">
-            <input type="radio" name="profile" value="${esc(p.id)}" ${i === 0 ? 'checked' : ''}>
+            <input type="radio" name="profile" value="${esc(p.id)}">
             <span>
               <strong>${esc(p.name)} (${esc(p.degree)})</strong>
-              <small>${Profiles.totalEcts(p)} ECTS · ${p.semesters.length} Semester · ${Profiles.moduleCount(p)} Module</small>
-              <small class="muted">Regulärer Start im ${p.startTerm === 'SoSe' ? 'Sommersemester' : 'Wintersemester'}</small>
+              <small class="muted">${Profiles.totalEcts(p)} ECTS · ${p.semesters.length} Semester · ${Profiles.moduleCount(p)} Module · Start im ${p.startTerm === 'SoSe' ? 'Sommer' : 'Winter'}</small>
             </span>
           </label>`).join('')}
       </div>
@@ -1020,7 +1018,9 @@
     },
     'apply-profile': async el => {
       const form = el.closest('form');
-      await applyProfile(form.querySelector('input[name="profile"]:checked').value, form.querySelector('[name="start"]').value);
+      const chosen = form.querySelector('input[name="profile"]:checked');
+      if (!chosen) { toast('Bitte zuerst deinen Studiengang antippen'); return; }
+      await applyProfile(chosen.value, form.querySelector('[name="start"]').value);
       toast('Studiengang angelegt');
       location.hash = '#/faecher';
       render();
@@ -1032,6 +1032,7 @@
       submitLabel: 'Laden',
       body: profilePickerHtml(),
       onSubmit: async fd => {
+        if (!fd.get('profile')) { toast('Bitte einen Studiengang antippen'); return false; }
         if (state.semesters.length || state.subjects.length) {
           const ok = await confirmDialog('Fächer ersetzen?',
             `Deine ${state.semesters.length} Semester und ${state.subjects.length} Fächer inkl. Noten und Notizen werden durch die Vorlage ersetzt. To-dos bleiben erhalten (ohne Fach-Zuordnung).`, 'Ersetzen');

@@ -429,12 +429,13 @@ body.onboarding .view { padding-top: calc(env(safe-area-inset-top) + 28px); padd
 .welcome h1 { font-size: 26px; margin: 18px 0 8px; }
 .welcome > p { margin: 0 0 22px; }
 .welcome-body { text-align: left; }
-.profile-list { display: grid; gap: 12px; margin-bottom: 16px; }
+.profile-list { display: grid; gap: 10px; margin-bottom: 16px; }
+@media (min-width: 700px) { .welcome { max-width: 760px; } .welcome .profile-list { grid-template-columns: 1fr 1fr; } }
 .profile-card { position: relative; display: block; cursor: pointer; }
 .profile-card input { position: absolute; opacity: 0; pointer-events: none; }
 .profile-card span {
   display: flex; flex-direction: column; gap: 3px;
-  padding: 16px; border-radius: var(--radius);
+  padding: 13px 16px; border-radius: var(--radius); height: 100%;
   background: var(--surface); border: 2px solid var(--border);
   transition: border-color .15s ease, background .15s ease;
 }
