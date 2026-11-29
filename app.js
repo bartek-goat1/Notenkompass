@@ -319,6 +319,66 @@
     return { needed: days > 14, days };
   }
 
+  // ---------- Bisheriger Schnitt (inkl. laufender Fächer) ----------
+  const ui = { scope: null }; // null = automatisch, 'all' oder Semester-ID
+
+  function currentSemester() {
+    return sortedSemesters().find(sem => subjectsOf(sem.id).some(s => s.status === 'running')) || null;
+  }
+
+  function provisionalCard() {
+    const withGrades = sortedSemesters().filter(sem => C.summarizeProvisional(subjectsOf(sem.id)).count > 0);
+    if (!withGrades.length) {
+      return `<section class="card provisional">
+        <div class="avg-circle empty">–</div>
+        <div class="scope-title">Bisheriger Schnitt</div>
+        <div class="small muted center">Trage bei einem Fach eine Teilnote ein – hier siehst du dann deinen aktuellen Stand, auch für noch laufende Fächer.</div>
+      </section>`;
+    }
+    let scope = ui.scope;
+    if (scope !== 'all' && !withGrades.some(sem => sem.id === scope)) {
+      const cur = currentSemester();
+      scope = cur && withGrades.includes(cur) ? cur.id : 'all';
+    }
+    const sem = scope === 'all' ? null : semesterById(scope);
+    const subs = sem ? subjectsOf(sem.id) : state.subjects;
+    const p = C.summarizeProvisional(subs);
+    const f = C.formatAverage(p.average, state.settings.avgMode);
+    const rows = subs
+      .map(s => ({ s, g: C.subjectGrade(s) }))
+      .filter(x => x.s.type !== 'ungraded' && x.g !== null)
+      .sort((a, b) => a.g - b.g);
+    const missing = subs.filter(s => s.type !== 'ungraded' && C.subjectGrade(s) === null).length;
+
+    const chips = withGrades.length > 1 || sem
+      ? `<div class="scope-chips">
+          <button class="scope-chip ${scope === 'all' ? 'on' : ''}" data-action="set-scope" data-id="all">Gesamt</button>
+          ${withGrades.map(x => `<button class="scope-chip ${scope === x.id ? 'on' : ''}" data-action="set-scope" data-id="${esc(x.id)}">${esc(x.name)}</button>`).join('')}
+        </div>` : '';
+
+    return `<section class="card provisional">
+      ${chips}
+      <div class="avg-circle" style="--c:${C.gradeColor(p.average)}">${f.main}</div>
+      ${f.exact ? `<div class="small muted center">exakt ${f.exact}</div>` : ''}
+      <div class="scope-title">${esc(sem ? sem.name : 'Alle Semester')}</div>
+      <div class="small muted center" style="margin-bottom:6px">Bisheriger Schnitt · inkl. laufender Fächer · ${p.ects} ECTS</div>
+      <div class="list">${rows.map(({ s, g }) => {
+        const parts = (s.parts || []).filter(x => C.num(x.grade) !== null);
+        const detail = C.num(s.directGrade) !== null
+          ? '<span class="muted">Fachnote direkt</span>'
+          : parts.map((x, i) => `<b class="${i === 0 ? 'boxed' : ''}" style="--c:${C.gradeColor(C.num(x.grade))}">${gradeLabel(C.num(x.grade))}</b>`).join('');
+        return `<a class="list-item grade-row" href="#/fach/${esc(s.id)}">
+          <div class="grow">
+            <div class="title">${esc(s.name)}</div>
+            <div class="part-chips">${detail}${s.status === 'planned' || s.status === 'failed' ? `<span class="status ${esc(s.status)}">${esc(C.STATUS[s.status])}</span>` : ''}</div>
+          </div>
+          <span class="grade-circle" style="--c:${C.gradeColor(g)}">${C.formatGrade(g)}</span>
+        </a>`;
+      }).join('')}</div>
+      ${missing ? `<div class="hint center">${missing} ${missing === 1 ? 'Fach' : 'Fächer'} noch ohne Note</div>` : ''}
+    </section>`;
+  }
+
   function viewOverview() {
     setTopbar('Übersicht');
     const sum = C.summarize(state.subjects);
@@ -333,9 +393,11 @@
         <div class="grow"><strong>Backup empfohlen</strong><div class="small muted">${b.days === null ? 'Du hast noch kein Backup exportiert.' : `Letztes Backup vor ${b.days} Tagen.`}</div></div>${ICON.chev}</a>`;
     }
 
+    html += provisionalCard();
+
     html += `
       <section class="card hero">
-        <div class="hero-label">Gesamtschnitt</div>
+        <div class="hero-label">Offizieller Gesamtschnitt <span class="small">(nur bestandene Fächer)</span></div>
         <div class="hero-value">
           <span class="big" style="color:${sum.average === null ? 'var(--muted)' : C.gradeColor(sum.average)}">${a.main}</span>
           ${a.exact ? `<span class="exact">${a.exact}</span>` : ''}
@@ -422,7 +484,7 @@
         <div class="section-head" id="sem-${esc(sem.id)}">
           <div class="grow">
             <h2>${esc(sem.name)}</h2>
-            <div class="meta">Ø ${av.main}${av.exact ? ` <span class="small">(${av.exact})</span>` : ''} · ${s.ects} ECTS · ${subs.length} ${subs.length === 1 ? 'Fach' : 'Fächer'}</div>
+            <div class="meta">Ø ${av.main}${av.exact ? ` <span class="small">(${av.exact})</span>` : ''} · bisher ${C.formatAverage(C.summarizeProvisional(subs).average, state.settings.avgMode).main} · ${s.ects} ECTS · ${subs.length} ${subs.length === 1 ? 'Fach' : 'Fächer'}</div>
           </div>
           <button class="icon-btn" data-action="edit-semester" data-id="${esc(sem.id)}" aria-label="Semester bearbeiten">${ICON.edit}</button>
         </div>
@@ -963,6 +1025,7 @@
       location.hash = '#/faecher';
       render();
     },
+    'set-scope': el => { ui.scope = el.dataset.id; render(); },
     'skip-onboarding': async () => { await saveSetting('onboarded', true); render(); },
     'load-profile': () => openSheet({
       title: 'Studiengang-Vorlage',

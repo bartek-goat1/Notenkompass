@@ -101,6 +101,25 @@
     };
   }
 
+  /**
+   * Bisheriger (vorläufiger) Schnitt: alle benoteten Fächer, die schon eine Note haben –
+   * auch laufende/geplante. Ausgenommen: Status "nicht bestanden" und Noten schlechter als 4,0.
+   * ECTS-gewichtet.
+   */
+  function summarizeProvisional(subjects) {
+    let ects = 0, weighted = 0, count = 0;
+    for (const s of subjects || []) {
+      if (!s || s.type === 'ungraded' || s.status === 'failed') continue;
+      const g = subjectGrade(s);
+      const e = num(s.ects) || 0;
+      if (g === null || g > PASS_LIMIT + EPS || e <= 0) continue;
+      ects += e;
+      weighted += e * g;
+      count++;
+    }
+    return { average: ects > 0 ? weighted / ects : null, ects, count };
+  }
+
   /** Nach der ersten Nachkommastelle abschneiden (2,38 -> 2,3). */
   function truncate1(x) {
     if (x === null || x === undefined) return null;
@@ -164,7 +183,7 @@
 
   const api = {
     GRADES, PASS_LIMIT, STATUS,
-    num, subjectGrade, gradeSource, isPassed, earnedEcts, summarize,
+    num, subjectGrade, gradeSource, isPassed, earnedEcts, summarize, summarizeProvisional,
     truncate1, requiredAverage, formatFixed, formatGrade, formatExact, formatAverage, gradeColor
   };
   root.Calc = api;

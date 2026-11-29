@@ -387,6 +387,40 @@ input[type="date"].input { min-height: 46px; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
 .toast button { margin-left: 10px; border: 0; background: var(--accent); color: #fff; border-radius: 8px; padding: 4px 10px; font-weight: 600; }
 
+/* ---------- Bisheriger Schnitt ---------- */
+.provisional { padding: 18px 16px 10px; }
+.avg-circle {
+  --c: var(--tile-empty);
+  width: 132px; height: 132px; border-radius: 50%; margin: 8px auto 10px;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--c); color: #fff;
+  font-size: 48px; font-weight: 500; font-variant-numeric: tabular-nums; letter-spacing: -1px;
+  box-shadow: 0 0 34px color-mix(in srgb, var(--c) 55%, transparent);
+}
+.avg-circle.empty { color: var(--muted); background: var(--surface-2); box-shadow: none; }
+.scope-title {
+  text-align: center; font-size: 20px; font-weight: 700; letter-spacing: .14em; margin: 12px 0 2px;
+}
+.scope-chips { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; margin-bottom: 6px; scrollbar-width: none; }
+.scope-chips::-webkit-scrollbar { display: none; }
+.scope-chip {
+  flex: none; border: 0; border-radius: 99px; padding: 7px 13px; min-height: 36px;
+  background: var(--surface-2); color: var(--muted); font-size: 13px; font-weight: 600; white-space: nowrap;
+}
+.scope-chip.on { background: var(--accent); color: #fff; }
+.grade-row { gap: 14px; padding: 12px 0; }
+.grade-row .title { font-size: 17px; }
+.part-chips { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; margin-top: 4px; font-size: 14px; }
+.part-chips b { color: var(--c); font-weight: 600; font-variant-numeric: tabular-nums; }
+.part-chips b.boxed { background: var(--c); color: #fff; padding: 0 5px; border-radius: 3px; }
+.grade-circle {
+  --c: var(--tile-empty);
+  width: 62px; height: 62px; border-radius: 50%; flex: none;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--c); color: #fff; font-size: 18px; font-weight: 500; font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 16px color-mix(in srgb, var(--c) 40%, transparent);
+}
+
 /* ---------- Willkommen / Studiengangs-Vorlagen ---------- */
 body.onboarding .tabbar, body.onboarding .topbar { display: none; }
 body.onboarding .view { padding-top: calc(env(safe-area-inset-top) + 28px); padding-bottom: calc(env(safe-area-inset-bottom) + 28px); }

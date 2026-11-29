@@ -78,6 +78,17 @@
     { type: 'graded', ects: 4, status: 'passed', directGrade: 2.5 }]).average, 2));
   t('Freie Note 4,3 gilt als nicht bestanden', false, C.isPassed({ type: 'graded', status: 'passed', directGrade: 4.3 }));
 
+  // 7c. Bisheriger Schnitt (inkl. laufender Fächer)
+  const bisher = C.summarizeProvisional([
+    { type: 'graded', ects: 5, status: 'passed', directGrade: 1.3 },
+    { type: 'graded', ects: 10, status: 'running', parts: [{ grade: 1.7 }, { grade: 2.3 }] },
+    { type: 'graded', ects: 6, status: 'planned' },
+    { type: 'graded', ects: 5, status: 'failed', directGrade: 5.0 },
+    { type: 'ungraded', ects: 4, status: 'running' }
+  ]);
+  t('Bisheriger Schnitt: 1,3 (5, bestanden) + 2,0 (10, laufend); ohne Note / nicht bestanden / unbenotet zählen nicht',
+    '1,767 aus 2 Fächern', `${C.formatExact(bisher.average)} aus ${bisher.count} Fächern`);
+
   // 8. Unbenotetes Fach hat keine Note
   t('Unbenotetes Fach: keine Fachnote', null, C.subjectGrade({ type: 'ungraded', parts: [{ grade: 1.0 }] }));
 
