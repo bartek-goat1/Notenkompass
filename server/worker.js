@@ -6,6 +6,7 @@
  * - POST /test         { endpoint }      -> sofort einen Test-Weckruf an dieses Gerät senden
  * - POST /sync/get     { id }            -> verschlüsselten Datenstand holen
  * - POST /sync/put     { id, baseVersion, blob } -> verschlüsselten Datenstand speichern (409 bei Konflikt)
+ * - POST /ping         { id, v, p, m }   -> anonyme Nutzungszählung (Analytics Engine "notenkompass_usage")
  * - Cron (5 und 6 Uhr UTC)               -> um 7 Uhr deutscher Zeit alle Geräte wecken
  *
  * Gesendet wird nur ein verschlüsselter Weckruf {"type":"daily"}. Den Text (To-dos, Klausuren)
@@ -15,6 +16,7 @@
  *   SUBS               KV-Namespace
  *   VAPID_PUBLIC_KEY   Variable (öffentlicher Schlüssel)
  *   VAPID_PRIVATE_KEY  Secret   (privater Schlüssel)
+ *   USAGE              Analytics Engine Dataset "notenkompass_usage" (optional)
  */
 
 const SUBJECT = 'https://bartek-goat1.github.io/Notenkompass/';
@@ -66,6 +68,17 @@ export default {
       const next = { version: current.version + 1, blob: body.blob, updated: Date.now() };
       await env.SUBS.put('sync:' + body.id, JSON.stringify(next));
       return json({ ok: true, version: next.version });
+    }
+
+    // ---------- Anonyme Nutzungszählung (Analytics Engine, keine KV-Schreibvorgänge) ----------
+    if (url.pathname === '/ping') {
+      const id = typeof body.id === 'string' && /^[A-Za-z0-9-]{8,64}$/.test(body.id) ? body.id : null;
+      if (!id) return json({ error: 'invalid id' }, 400);
+      const p = ['ios', 'android', 'desktop'].includes(body.p) ? body.p : 'other';
+      const m = body.m === 'app' ? 'app' : 'web';
+      const v = String(body.v || '').slice(0, 16);
+      if (env.USAGE) env.USAGE.writeDataPoint({ blobs: [id, p, m, v], doubles: [1], indexes: [id] });
+      return json({ ok: true });
     }
 
     if (url.pathname === '/unsubscribe') {

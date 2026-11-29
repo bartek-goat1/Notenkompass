@@ -3,7 +3,12 @@
   'use strict';
 
   const C = window.Calc;
-  const APP_VERSION = '1.0.0';
+  const APP_VERSION = '1.1.0';
+  const APP_URL = 'https://bartek-goat1.github.io/Notenkompass/';
+  // Link zum Feedback-Formular (z. B. Google Formular). Leer = Feedback-Knopf ausgeblendet.
+  const FEEDBACK_URL = 'https://forms.gle/1wU6WjbBFwkfBicx6';
+  // Formular, um einen fehlenden Studiengang zu wünschen
+  const WISH_PROGRAM_URL = 'https://forms.gle/Hu5LAxH1V7Z59on36';
 
   // ---------- Zustand ----------
   const DEFAULT_SETTINGS = {
@@ -390,7 +395,8 @@
           const k = Profiles.termKey(t);
           return `<option value="${k}" ${k === start ? 'selected' : ''}>${Profiles.termName(t)}</option>`;
         }).join('')}</select></label>
-      <div class="hint">Die Fächer werden nach dem Studienplan auf die Semester verteilt; das aktuelle Semester ist „laufend“, die übrigen „geplant“. Schwerpunkt- und Wahlpflichtmodule sind Platzhalter zum Umbenennen. Ob ein Modul benotet ist, steht nicht im Curriculum – bitte pro Fach prüfen.</div>`;
+      <div class="hint">Die Fächer werden nach dem Studienplan auf die Semester verteilt; das aktuelle Semester ist „laufend“, die übrigen „geplant“. Schwerpunkt- und Wahlpflichtmodule sind Platzhalter zum Umbenennen. Ob ein Modul benotet ist, steht nicht im Curriculum – bitte pro Fach prüfen.</div>
+      ${wishProgramHtml()}`;
   }
 
   async function applyProfile(profileId, startKey) {
@@ -414,11 +420,13 @@
         <img src="icons/icon.svg" alt="" width="84" height="84">
         <h1>Willkommen bei Notenkompass</h1>
         <p class="muted">Wähle deinen Studiengang – deine Module mit ECTS werden automatisch angelegt. Alles bleibt nur auf diesem Gerät.</p>
+        ${installHintHtml(true)}
         <div class="welcome-body">
           ${profilePickerHtml()}
           <button type="button" class="btn primary block" data-action="apply-profile" style="margin-top:16px">Studiengang übernehmen</button>
           <button type="button" class="btn block" data-action="skip-onboarding" style="margin-top:10px">Ohne Vorlage starten</button>
           ${PUSH_SERVER ? `<button type="button" class="btn block" data-action="sync-join" style="margin-top:10px">${ICON.upload} Ich nutze Notenkompass schon auf einem anderen Gerät</button>` : ''}
+          <p class="hint center" style="margin-top:18px">${DISCLAIMER_SHORT} <a href="#" data-action="legal-info">Mehr erfahren</a></p>
         </div>
       </form>`;
   }
@@ -437,6 +445,112 @@
 
   function currentSemester() {
     return sortedSemesters().find(sem => subjectsOf(sem.id).some(s => s.status === 'running')) || null;
+  }
+
+  // ---------- Installation, Teilen, Feedback, Rechtliches, Zählung ----------
+  const DISCLAIMER_SHORT = 'Inoffizielle App, keine App der Universität – alle Angaben ohne Gewähr.';
+  let deferredInstall = null;
+  window.addEventListener('beforeinstallprompt', e => {
+    e.preventDefault();
+    deferredInstall = e;
+    if (['overview', 'welcome'].includes(needsOnboarding() ? 'welcome' : parseRoute().name)) render();
+  });
+  window.addEventListener('appinstalled', () => { deferredInstall = null; render(); });
+
+  function platform() {
+    const ua = navigator.userAgent;
+    const ios = /iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && 'ontouchend' in document);
+    return {
+      ios,
+      iosSafari: ios && /Safari/.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS|GSA\//.test(ua),
+      android: /Android/.test(ua),
+      standalone: matchMedia('(display-mode: standalone)').matches || navigator.standalone === true
+    };
+  }
+
+  /** Hinweis, die App zu installieren – nur im Browser, nicht in der installierten App. */
+  function installHintHtml(onWelcome = false) {
+    const p = platform();
+    if (p.standalone || state.settings.installHintDismissed) return '';
+    let how;
+    if (p.ios && !p.iosSafari) how = 'Öffne diese Seite in <b>Safari</b> – nur dort kannst du sie auf dem iPhone/iPad als App installieren.';
+    else if (p.ios) how = 'Tippe unten bzw. oben auf <b>Teilen</b> <span aria-hidden="true">⎋</span> und dann auf <b>„Zum Home-Bildschirm“</b>.';
+    else if (deferredInstall) how = 'Installiere Notenkompass als App – mit Icon, offline und ohne Browserleiste.';
+    else if (p.android) how = 'Tippe in Chrome auf <b>⋮</b> und dann auf <b>„App installieren“</b>.';
+    else return '';
+    return `<div class="banner install-hint" style="text-align:left">${ICON.save}
+      <div class="grow small"><strong>Als App installieren</strong><div>${how}</div>
+        ${p.ios ? '<div class="muted" style="margin-top:4px">Wichtig: Richte danach alles in der installierten App ein – Browser und App speichern getrennt.</div>' : ''}
+        ${deferredInstall ? '<button class="btn small primary" style="margin-top:8px" data-action="install-app">Jetzt installieren</button>' : ''}
+      </div>
+      ${onWelcome ? '' : '<button class="icon-btn" data-action="install-dismiss" aria-label="Hinweis ausblenden">✕</button>'}
+    </div>`;
+  }
+
+  async function shareApp() {
+    const data = {
+      title: 'Notenkompass',
+      text: 'Notenkompass – Noten, ECTS-Schnitt, Klausurtermine und To-dos fürs Studium. Kostenlos, offline, mit fertigen Studienplänen der LUH:',
+      url: APP_URL
+    };
+    if (navigator.share) {
+      try { await navigator.share(data); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+    }
+    try { await navigator.clipboard.writeText(`${data.text} ${data.url}`); toast('Link kopiert – jetzt einfach einfügen und verschicken'); }
+    catch { toast(APP_URL); }
+  }
+
+  function wishProgramHtml() {
+    if (!WISH_PROGRAM_URL) return '';
+    return `<button type="button" class="wish-program" data-action="wish-program">
+      ${ICON.plus}<span><strong>Dein Studiengang fehlt?</strong><small>Hier wünschen – beliebte Wünsche kommen als Nächstes dazu.</small></span>${ICON.chev}
+    </button>`;
+  }
+
+  function shareCardHtml() {
+    return `<section class="card share-card">
+      <div class="row"><div class="grow"><strong>Gefällt dir Notenkompass?</strong>
+        <div class="small muted">Empfiehl die App deinen Kommiliton:innen weiter.</div></div>
+        <button class="btn primary small" data-action="share-app">${ICON.upload} Teilen</button></div>
+    </section>`;
+  }
+
+  function legalInfo() {
+    openSheet({
+      title: 'Hinweise & Datenschutz',
+      submitLabel: 'OK',
+      body: `<div class="legal small">
+        <h3>Haftungsausschluss</h3>
+        <p>Notenkompass ist ein privates, inoffizielles Projekt und <b>keine App der Leibniz Universität Hannover</b> oder einer anderen Hochschule. Studienpläne, ECTS-Angaben und Notenberechnungen wurden sorgfältig erstellt, können aber Fehler enthalten oder veraltet sein. <b>Maßgeblich sind allein die Prüfungsordnung deines Studiengangs und die offiziellen Angaben deiner Hochschule</b> (z. B. im Prüfungsportal). Alle Angaben ohne Gewähr.</p>
+        <h3>Deine Daten</h3>
+        <p><b>Noten, Fächer, Notizen, Klausurtermine und To-dos bleiben auf deinem Gerät.</b> Es gibt kein Konto, keine Werbung und kein Tracking durch Dritte.</p>
+        <p>Nur wenn du die jeweilige Funktion nutzt, kommuniziert die App mit dem Notenkompass-Server (betrieben bei Cloudflare):</p>
+        <ul>
+          <li><b>Tägliche Erinnerung:</b> Gespeichert wird die technische Push-Adresse deines Geräts (von Apple bzw. Google). Den Inhalt der Benachrichtigung erstellt die App auf deinem Gerät.</li>
+          <li><b>Synchronisation:</b> Deine Daten werden auf dem Gerät mit deinem Sync-Code verschlüsselt. Der Server speichert nur diese verschlüsselten Daten und kann sie nicht lesen.</li>
+          <li><b>Anonyme Nutzungszählung:</b> Einmal am Tag sendet die App eine zufällige Geräte-Kennung (ohne Bezug zu dir), die App-Version und den Gerätetyp (iOS/Android/Desktop). So lässt sich die Zahl der Nutzer schätzen. Die Daten werden nach 3 Monaten automatisch gelöscht. Abschaltbar unter Einstellungen.</li>
+        </ul>
+        <p>Die App selbst wird über GitHub Pages ausgeliefert; dabei fallen beim Laden technisch notwendige Server-Protokolle (z. B. IP-Adresse) an.</p>
+      </div>`,
+      onSubmit: () => true
+    });
+  }
+
+  /** Anonyme Zählung: höchstens einmal pro Tag eine zufällige Geräte-ID senden. */
+  async function usagePing() {
+    if (!PUSH_SERVER || state.settings.analytics === false || !navigator.onLine) return;
+    try {
+      const today = todayISO();
+      if ((await DB.getMeta('pingDay')) === today) return;
+      let id = await DB.getMeta('installId');
+      if (!id) { id = uid(); await DB.setMeta('installId', id); }
+      const p = platform();
+      const res = await fetch(PUSH_SERVER + '/ping', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id, v: APP_VERSION, p: p.ios ? 'ios' : p.android ? 'android' : 'desktop', m: p.standalone ? 'app' : 'web' })
+      });
+      if (res.ok) await DB.setMeta('pingDay', today);
+    } catch { /* offline – morgen wieder */ }
   }
 
   function provisionalCard() {
@@ -499,9 +613,9 @@
     const goal = C.num(state.settings.ectsGoal) || 180;
     const pct = Math.min(100, (sum.ects / goal) * 100);
     const b = backupState();
-    let html = '';
+    let html = installHintHtml();
 
-    if (b.needed) {
+    if (b.needed && !syncInfo.code) {
       html += `<a class="banner" href="#/einstellungen" style="text-decoration:none">${ICON.warn}
         <div class="grow"><strong>Backup empfohlen</strong><div class="small muted">${b.days === null ? 'Du hast noch kein Backup exportiert.' : `Letztes Backup vor ${b.days} Tagen.`}</div></div>${ICON.chev}</a>`;
     }
@@ -557,6 +671,8 @@
         <div class="hint" style="margin-top:-8px">Leer = alle noch fehlenden ECTS bis zum Ziel (${remainingDefault}). Unbenotete Module ggf. abziehen.</div>
         <div id="calc-result">${goalResultHtml()}</div>
       </section>`;
+
+    html += shareCardHtml();
 
     // Nächste To-dos
     const open = sortedOpenTodos().slice(0, 4);
@@ -1071,6 +1187,7 @@
           return p ? `Vorlage: <strong>${esc(p.name)} (${esc(p.degree)})</strong><div class="hint">${esc(p.source)}</div>` : 'Keine Vorlage geladen.';
         })()}</div>
         <button class="btn block" data-action="load-profile">Studiengang-Vorlage laden</button>
+        ${wishProgramHtml()}
       </section>
 
       ${syncCardHtml()}
@@ -1095,8 +1212,24 @@
       </section>
 
       <section class="card">
-        <div class="card-title">${ICON.info}<span>Über</span></div>
-        <div class="small muted" style="margin-bottom:12px">Notenkompass ${APP_VERSION} · ${state.semesters.length} Semester · ${state.subjects.length} Fächer · ${state.todos.length} To-dos</div>
+        <div class="card-title">${ICON.upload}<span>Weiterempfehlen & Feedback</span></div>
+        <div class="btn-row">
+          <button class="btn primary" data-action="share-app">${ICON.upload} App teilen</button>
+          ${FEEDBACK_URL ? `<button class="btn" data-action="feedback">${ICON.note} Feedback geben</button>` : ''}
+        </div>
+        <div class="hint">Fehler gefunden oder eine Idee? ${FEEDBACK_URL ? 'Über „Feedback geben“ landet sie direkt beim Entwickler.' : 'Sag einfach Bescheid.'}</div>
+      </section>
+
+      <section class="card">
+        <div class="card-title">${ICON.info}<span>Über & Datenschutz</span></div>
+        <div class="small muted" style="margin-bottom:10px">Notenkompass ${APP_VERSION} · ${state.semesters.length} Semester · ${state.subjects.length} Fächer · ${state.todos.length} To-dos</div>
+        <div class="small" style="margin-bottom:12px">${DISCLAIMER_SHORT} Maßgeblich ist die Prüfungsordnung deines Studiengangs.</div>
+        <label class="toggle-row">
+          <span class="grow"><span class="small" style="font-weight:600">Anonyme Nutzungszählung</span>
+            <span class="hint" style="display:block;margin-top:2px">Hilft abzuschätzen, wie viele die App nutzen. Keine Noten, keine persönlichen Daten.</span></span>
+          <input type="checkbox" class="switch" data-setting-bool="analytics" ${state.settings.analytics === false ? '' : 'checked'}>
+        </label>
+        <button class="btn block" style="margin:12px 0 10px" data-action="legal-info">Hinweise & Datenschutz lesen</button>
         <button class="btn danger block" data-action="wipe">Alle Daten löschen</button>
       </section>`;
   }
@@ -1453,6 +1586,18 @@
       }
     },
     'sync-join': () => joinForm(),
+    'share-app': () => shareApp(),
+    feedback: () => { if (FEEDBACK_URL) window.open(FEEDBACK_URL, '_blank', 'noopener'); },
+    'wish-program': () => { if (WISH_PROGRAM_URL) window.open(WISH_PROGRAM_URL, '_blank', 'noopener'); },
+    'legal-info': () => legalInfo(),
+    'install-app': async () => {
+      if (!deferredInstall) return;
+      deferredInstall.prompt();
+      await deferredInstall.userChoice.catch(() => {});
+      deferredInstall = null;
+      render();
+    },
+    'install-dismiss': async () => { await saveSetting('installHintDismissed', true); render(); },
     'sync-copy': async () => {
       try { await navigator.clipboard.writeText(syncInfo.code); toast('Code kopiert'); }
       catch { toast('Kopieren nicht möglich – Code bitte abschreiben'); }
@@ -1514,6 +1659,9 @@
       const p = Profiles.list.find(x => x.id === el.value);
       const sel = el.form && el.form.querySelector('[name="start"]');
       if (p && sel) sel.value = defaultStart(p);
+    } else if (el.dataset.settingBool) {
+      await saveSetting(el.dataset.settingBool, el.checked);
+      toast(el.checked ? 'Anonyme Zählung eingeschaltet' : 'Anonyme Zählung ausgeschaltet');
     } else if (el.dataset.setting) {
       const key = el.dataset.setting;
       let value = el.value;
@@ -1633,6 +1781,10 @@
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(0); });
     window.addEventListener('online', () => scheduleSync(0));
     setInterval(() => { if (document.visibilityState === 'visible') scheduleSync(0); }, 60000);
+
+    // Anonyme Nutzungszählung (max. 1x pro Tag)
+    usagePing();
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') usagePing(); });
   }
 
   // Für Tests/Debugging
