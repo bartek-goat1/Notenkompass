@@ -43,7 +43,8 @@
     cal: '<svg viewBox="0 0 24 24"><path d="M7 2v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-2V2h-2v2H9V2zM5 9h14v11H5z"/></svg>',
     gear: '<svg viewBox="0 0 24 24"><path d="M12 8a4 4 0 1 0 4 4 4 4 0 0 0-4-4zm8.4 5 .1-1-.1-1 2.1-1.6-2-3.5-2.5 1a7 7 0 0 0-1.7-1L16 3.3h-4l-.4 2.6a7 7 0 0 0-1.7 1l-2.5-1-2 3.5L7.6 11l-.1 1 .1 1-2.1 1.6 2 3.5 2.5-1a7 7 0 0 0 1.7 1l.4 2.6h4l.4-2.6a7 7 0 0 0 1.7-1l2.5 1 2-3.5z"/></svg>',
     save: '<svg viewBox="0 0 24 24"><path d="M5 20h14v-2H5zm7-3 6-6-1.4-1.4L13 13.2V3h-2v10.2L7.4 9.6 6 11z"/></svg>',
-    upload: '<svg viewBox="0 0 24 24"><path d="M5 20h14v-2H5zm6-4h2V7.8l3.6 3.6L18 10l-6-6-6 6 1.4 1.4L11 7.8z"/></svg>'
+    upload: '<svg viewBox="0 0 24 24"><path d="M5 20h14v-2H5zm6-4h2V7.8l3.6 3.6L18 10l-6-6-6 6 1.4 1.4L11 7.8z"/></svg>',
+    bell: '<svg viewBox="0 0 24 24"><path d="M12 22a2 2 0 0 0 2-2h-4a2 2 0 0 0 2 2zm6-6V11a6 6 0 0 0-5-5.9V4a1 1 0 0 0-2 0v1.1A6 6 0 0 0 6 11v5l-2 2v1h16v-1z"/></svg>'
   };
 
   // ---------- Datenzugriff ----------
@@ -566,6 +567,14 @@
       html += '</section>';
     }
 
+    // Klausurtermine
+    const exams = allExams().filter(e => e.subject.id === s.id);
+    html += `<section class="card">
+      <div class="card-title">${ICON.cal}<span>Klausurtermine</span><span class="count">(${exams.length})</span><span class="spacer"></span>
+        <button class="btn small" data-action="add-exam" data-id="${esc(s.id)}">${ICON.plus} Termin</button></div>
+      ${exams.length ? `<div class="list">${exams.map(e => examRow(e, false)).join('')}</div>` : '<div class="muted small">Noch kein Klausurtermin eingetragen.</div>'}
+    </section>`;
+
     // Notizen
     const notes = [...(s.notes || [])].sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt || '').localeCompare(a.createdAt || ''));
     html += `<section class="card">
@@ -624,18 +633,241 @@
     </div>`;
   }
 
+  // ---------- Tägliche Erinnerung (Web-Push) ----------
+  // Öffentlicher VAPID-Schlüssel; der private liegt nur als GitHub-Secret vor.
+  const VAPID_PUBLIC_KEY = 'BJAqIoQLwGm1T_YLgt1GM_fI0vLSiBDB2KG9z8qhUs3yJp5o5XoK8L4UlJzJW6AtS4pbwq7dudEazJKylhsNu_c';
+  const push = { supported: false, subscription: null };
+
+  function b64uToBytes(s) {
+    const b = atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - s.length % 4) % 4));
+    return Uint8Array.from(b, c => c.charCodeAt(0));
+  }
+
+  async function refreshPush() {
+    push.supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+    if (!push.supported) return;
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      push.subscription = await reg.pushManager.getSubscription();
+    } catch { push.subscription = null; }
+  }
+
+  function pushCardHtml() {
+    const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && 'ontouchend' in document);
+    const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+    let body;
+    if (!push.supported) {
+      body = isIOS && !standalone
+        ? '<div class="small">Auf iPad/iPhone funktionieren Benachrichtigungen nur in der installierten App: Safari → Teilen → „Zum Home-Bildschirm“, dann die App über das Icon öffnen (iPadOS/iOS 16.4 oder neuer).</div>'
+        : '<div class="small">Dieser Browser unterstützt keine Benachrichtigungen.</div>';
+    } else if (Notification.permission === 'denied') {
+      body = '<div class="small">Benachrichtigungen sind blockiert. Erlaube sie in den Geräte-Einstellungen für Notenkompass.</div>';
+    } else if (!push.subscription) {
+      body = `<div class="small" style="margin-bottom:12px">Jeden Morgen um 7 Uhr eine Übersicht deiner offenen To-dos und der Klausuren der nächsten 7 Tage.</div>
+        <button class="btn primary block" data-action="push-enable">${ICON.bell} Benachrichtigungen aktivieren</button>`;
+    } else {
+      const code = JSON.stringify(push.subscription);
+      body = `<div class="banner ok" style="margin-bottom:12px">${ICON.ok}<div class="small">Auf diesem Gerät aktiviert.</div></div>
+        <div class="btn-row">
+          <button class="btn" data-action="push-test">Test senden</button>
+          <button class="btn" data-action="push-copy">Geräte-Code kopieren</button>
+        </div>
+        <details class="past-exams"><summary>Geräte-Code anzeigen</summary>
+          <textarea class="input mono" readonly rows="4">${esc(code)}</textarea></details>
+        <div class="hint">Einmalig pro Gerät: den Geräte-Code im GitHub-Repository als Secret <b>PUSH_SUBSCRIPTIONS</b> eintragen (eine Zeile pro Gerät) – Anleitung in der README.</div>
+        <button class="btn small danger" style="margin-top:10px" data-action="push-disable">Auf diesem Gerät deaktivieren</button>`;
+    }
+    return `<section class="card"><div class="card-title">${ICON.bell}<span>Tägliche Erinnerung um 7:00</span></div>${body}</section>`;
+  }
+
+  async function enablePush() {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') { toast('Benachrichtigungen wurden nicht erlaubt'); render(); return; }
+    const reg = await navigator.serviceWorker.ready;
+    push.subscription = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToBytes(VAPID_PUBLIC_KEY) });
+    toast('Aktiviert – jetzt noch den Geräte-Code bei GitHub eintragen');
+    render();
+  }
+
+  // ---------- Klausurtermine ----------
+  const WEEKDAYS = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa'];
+  const MONTHS = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+
+  /** Alle Klausurtermine aller Fächer, chronologisch. */
+  function allExams() {
+    return state.subjects
+      .flatMap(s => (s.exams || []).map(e => ({ ...e, subject: s })))
+      .sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')));
+  }
+
+  function examStart(e) { return new Date(`${e.date}T${e.time || '00:00'}:00`); }
+  function examEnd(e) { return new Date(examStart(e).getTime() + (C.num(e.duration) || 120) * 60000); }
+  const examTitle = e => `${e.title || 'Klausur'}: ${e.subject.name}`;
+
+  function examCountdown(e) {
+    const d = daysBetween(todayISO(), e.date);
+    if (d < 0) return `vor ${-d} ${d === -1 ? 'Tag' : 'Tagen'}`;
+    if (d === 0) return '<span class="due today">heute</span>';
+    if (d === 1) return '<span class="due today">morgen</span>';
+    return `<span class="${d <= 7 ? 'due today' : ''}">in ${d} Tagen</span>`;
+  }
+
+  function examRow(e, showSubject = true) {
+    const dt = new Date(e.date + 'T00:00:00');
+    const past = e.date < todayISO();
+    return `<div class="list-item exam ${past ? 'past' : ''}">
+      <div class="date-tile"><b>${dt.getDate()}</b><span>${MONTHS[dt.getMonth()]}</span></div>
+      <button class="grow plain" data-action="edit-exam" data-id="${esc(e.subject.id)}" data-exam="${esc(e.id)}">
+        <div class="title">${esc(showSubject ? examTitle(e) : (e.title || 'Klausur'))}</div>
+        <div class="sub"><span>${WEEKDAYS[dt.getDay()]} ${fmtDate(e.date)}${e.time ? ` · ${esc(e.time)} Uhr` : ''}</span>${e.room ? `<span>· ${esc(e.room)}</span>` : ''}<span>· ${examCountdown(e)}</span></div>
+      </button>
+      ${past ? '' : `<div class="cal-btns">
+        <button class="cal-btn" data-action="exam-google" data-id="${esc(e.subject.id)}" data-exam="${esc(e.id)}" aria-label="Zu Google Kalender hinzufügen" title="Google Kalender">G</button>
+        <button class="cal-btn" data-action="exam-ics" data-id="${esc(e.subject.id)}" data-exam="${esc(e.id)}" aria-label="Zu Apple Kalender hinzufügen (.ics)" title="Apple Kalender / .ics">${ICON.cal}</button>
+      </div>`}
+    </div>`;
+  }
+
+  /** subject = null -> Fach im Formular auswählen (aus dem To-do-Tab). */
+  function examForm(subject, exam) {
+    const isNew = !exam;
+    const n = subject ? (subject.exams || []).length : 0;
+    const e = exam || { title: n ? `Klausur (${n + 1}. Termin)` : 'Klausur', date: '', time: '', duration: 120, room: '' };
+    let subjectSelect = '';
+    if (!subject) {
+      let opts = '<option value="">– Fach wählen –</option>';
+      for (const sem of sortedSemesters()) {
+        const subs = subjectsOf(sem.id);
+        if (!subs.length) continue;
+        opts += `<optgroup label="${esc(sem.name)}">${subs.map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join('')}</optgroup>`;
+      }
+      subjectSelect = `<label class="field"><span class="label">Fach</span><select class="input" name="subjectId" required>${opts}</select></label>`;
+    }
+    openSheet({
+      title: isNew ? 'Neuer Klausurtermin' : 'Klausurtermin bearbeiten',
+      body: `${subjectSelect}
+        <label class="field"><span class="label">Bezeichnung</span>
+          <input class="input" name="title" maxlength="60" placeholder="z. B. Klausur, Kurzklausur 2, Nachklausur" value="${esc(e.title || '')}"></label>
+        <div class="two-col">
+          <label class="field"><span class="label">Datum</span>
+            <input class="input" name="date" type="date" required value="${esc(e.date || '')}"></label>
+          <label class="field"><span class="label">Uhrzeit (optional)</span>
+            <input class="input" name="time" type="time" value="${esc(e.time || '')}"></label>
+        </div>
+        <div class="two-col">
+          <label class="field"><span class="label">Dauer in Minuten</span>
+            <input class="input" name="duration" type="number" inputmode="numeric" min="10" max="600" step="5" value="${esc(e.duration ?? 120)}"></label>
+          <label class="field"><span class="label">Raum (optional)</span>
+            <input class="input" name="room" maxlength="60" placeholder="z. B. Audimax" value="${esc(e.room || '')}"></label>
+        </div>`,
+      onSubmit: async fd => {
+        if (!subject) {
+          subject = subjectById(fd.get('subjectId'));
+          if (!subject) { toast('Bitte ein Fach wählen'); return false; }
+        }
+        const date = fd.get('date');
+        if (!date) { toast('Bitte ein Datum eingeben'); return false; }
+        const obj = exam || { id: uid() };
+        obj.title = String(fd.get('title') || '').trim() || 'Klausur';
+        obj.date = date;
+        obj.time = fd.get('time') || '';
+        obj.duration = C.num(fd.get('duration')) || 120;
+        obj.room = String(fd.get('room') || '').trim();
+        subject.exams = subject.exams || [];
+        if (isNew) subject.exams.push(obj);
+        await saveSubject(subject);
+        if (isNew) toast('Klausurtermin gespeichert');
+      },
+      onDelete: isNew ? null : async () => {
+        if (!await confirmDialog('Klausurtermin löschen?', `„${e.title}“ am ${fmtDate(e.date)} wird gelöscht.`)) return false;
+        subject.exams = subject.exams.filter(x => x.id !== exam.id);
+        await saveSubject(subject);
+        return true;
+      }
+    });
+  }
+
+  // Kalender-Export
+  const utcStamp = d => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const dateStamp = iso => iso.replace(/-/g, '');
+  const nextDayISO = iso => { const d = new Date(iso + 'T00:00:00'); d.setDate(d.getDate() + 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+
+  function googleCalendarUrl(e) {
+    const dates = e.time ? `${utcStamp(examStart(e))}/${utcStamp(examEnd(e))}` : `${dateStamp(e.date)}/${dateStamp(nextDayISO(e.date))}`;
+    const p = new URLSearchParams({ action: 'TEMPLATE', text: examTitle(e), dates, details: 'Eingetragen mit Notenkompass', location: e.room || '' });
+    return 'https://calendar.google.com/calendar/render?' + p.toString();
+  }
+
+  const icsEscape = s => String(s || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
+  function icsEvent(e) {
+    const lines = [
+      'BEGIN:VEVENT',
+      `UID:${e.id}@notenkompass`,
+      `DTSTAMP:${utcStamp(new Date())}`,
+      ...(e.time
+        ? [`DTSTART:${utcStamp(examStart(e))}`, `DTEND:${utcStamp(examEnd(e))}`]
+        : [`DTSTART;VALUE=DATE:${dateStamp(e.date)}`, `DTEND;VALUE=DATE:${dateStamp(nextDayISO(e.date))}`]),
+      `SUMMARY:${icsEscape(examTitle(e))}`,
+      e.room ? `LOCATION:${icsEscape(e.room)}` : '',
+      'DESCRIPTION:Eingetragen mit Notenkompass',
+      'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${icsEscape(examTitle(e))}`, 'TRIGGER:-P1D', 'END:VALARM',
+      'END:VEVENT'
+    ];
+    return lines.filter(Boolean);
+  }
+  function icsFile(events) {
+    return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Notenkompass//DE', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
+      ...events.flatMap(icsEvent), 'END:VCALENDAR'].join('\r\n');
+  }
+
+  async function shareIcs(events, fileName) {
+    const blob = new Blob([icsFile(events)], { type: 'text/calendar;charset=utf-8' });
+    const isApple = /iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent) && 'ontouchend' in document;
+    if (isApple) {
+      // iPad/iPhone: Kalender-Datei in einem neuen Fenster öffnen -> iOS bietet „Zum Kalender hinzufügen“ an
+      const w = window.open(URL.createObjectURL(blob), '_blank');
+      if (!w) location.href = URL.createObjectURL(blob);
+      return;
+    }
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = fileName;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    toast('Kalenderdatei gespeichert – öffnen, um sie zu importieren');
+  }
+
+  function findExam(el) {
+    const s = subjectById(el.dataset.id);
+    const e = s && (s.exams || []).find(x => x.id === el.dataset.exam);
+    return e ? { ...e, subject: s } : null;
+  }
+
   function viewTodos() {
     setTopbar('To-dos', '', `<button class="icon-btn" data-action="add-todo" aria-label="To-do hinzufügen">${ICON.plus}</button>`);
     const open = sortedOpenTodos();
     const done = sortTodos(state.todos.filter(t => t.done));
+    const exams = allExams();
+    const upcoming = exams.filter(e => e.date >= todayISO());
+    const past = exams.filter(e => e.date < todayISO()).reverse();
+    let html = '';
+
+    // Klausurtermine
+    html += `<section class="card"><div class="card-title">${ICON.cal}<span>Klausurtermine</span><span class="count">(${upcoming.length})</span><span class="spacer"></span>
+      ${upcoming.length > 1 ? `<button class="btn small" data-action="exams-ics-all" aria-label="Alle Termine in den Kalender">${ICON.cal} Alle</button>` : ''}
+      <button class="btn small primary" data-action="add-exam-pick">${ICON.plus} Termin</button></div>
+      ${upcoming.length ? `<div class="list">${upcoming.map(e => examRow(e)).join('')}</div>`
+        : '<div class="muted small">Keine anstehenden Klausuren. Termine trägst du hier oder direkt im jeweiligen Fach ein.</div>'}
+      ${past.length ? `<details class="past-exams"><summary>Vergangene Klausuren (${past.length})</summary><div class="list">${past.map(e => examRow(e)).join('')}</div></details>` : ''}
+    </section>`;
+
     if (!state.todos.length) {
-      return `<div class="empty">${ICON.todo}<h2>Keine Aufgaben</h2><p>Halte Abgaben, Lernziele und Prüfungstermine fest.</p>
+      return html + `<div class="empty">${ICON.todo}<h2>Keine Aufgaben</h2><p>Halte Abgaben, Lernziele und Prüfungsvorbereitung fest.</p>
         <button class="btn primary" data-action="add-todo">${ICON.plus} To-do anlegen</button></div>`;
     }
     const overdue = open.filter(t => t.due && t.due < todayISO()).length;
-    let html = '';
     if (overdue) html += `<div class="banner" style="background:rgba(239,75,63,.12)">${ICON.warn.replace('<svg', '<svg style="fill:var(--danger)"')}<div><strong>${overdue} überfällig</strong></div></div>`;
-    html += `<section class="card"><div class="card-title"><span>Offen</span><span class="count">(${open.length})</span></div>
+    html += `<section class="card"><div class="card-title">${ICON.todo}<span>Offen</span><span class="count">(${open.length})</span></div>
       ${open.length ? `<div class="list">${open.map(t => todoRow(t)).join('')}</div>` : '<div class="muted small">Alles erledigt 🎉</div>'}</section>`;
     if (done.length) {
       html += `<section class="card"><div class="card-title"><span>Erledigt</span><span class="count">(${done.length})</span><span class="spacer"></span>
@@ -682,6 +914,8 @@
           <input class="input" type="number" inputmode="numeric" min="1" max="999" step="1" value="${esc(s.ectsGoal)}" data-setting="ectsGoal"></label>
         <div class="hint">Bachelor meist 180 oder 210, Master meist 120.</div>
       </section>
+
+      ${pushCardHtml()}
 
       <section class="card">
         <div class="card-title">${ICON.cal}<span>Studiengang</span></div>
@@ -998,6 +1232,18 @@
     'delete-subject': async el => { if (await deleteSubject(subjectById(el.dataset.id))) render(); },
     'add-part': el => partForm(subjectById(el.dataset.id), null),
     'edit-part': el => { const s = subjectById(el.dataset.id); partForm(s, s.parts.find(p => p.id === el.dataset.part)); },
+    'add-exam': el => examForm(subjectById(el.dataset.id), null),
+    'add-exam-pick': () => {
+      if (!state.subjects.length) { toast('Lege zuerst ein Fach an'); return; }
+      examForm(null, null);
+    },
+    'edit-exam': el => { const s = subjectById(el.dataset.id); examForm(s, (s.exams || []).find(x => x.id === el.dataset.exam)); },
+    'exam-google': el => { const e = findExam(el); if (e) window.open(googleCalendarUrl(e), '_blank', 'noopener'); },
+    'exam-ics': el => { const e = findExam(el); if (e) shareIcs([e], `klausur-${e.date}.ics`); },
+    'exams-ics-all': () => {
+      const up = allExams().filter(e => e.date >= todayISO());
+      if (up.length) shareIcs(up, `klausurtermine-${todayISO()}.ics`);
+    },
     'add-note': el => noteForm(subjectById(el.dataset.id), null),
     'edit-note': el => { const s = subjectById(el.dataset.id); noteForm(s, s.notes.find(n => n.id === el.dataset.note)); },
     'add-todo': el => todoForm(null, el.dataset.subject),
@@ -1046,6 +1292,23 @@
     export: () => exportData(),
     import: () => { const inp = $('#import-file'); inp.value = ''; inp.click(); },
     persist: async () => { await requestPersist(); render(); },
+    'push-enable': () => enablePush(),
+    'push-test': async () => {
+      const reg = await navigator.serviceWorker.ready;
+      reg.active.postMessage('test-daily');
+      toast('Testbenachrichtigung gesendet');
+    },
+    'push-copy': async () => {
+      const code = JSON.stringify(push.subscription);
+      try { await navigator.clipboard.writeText(code); toast('Geräte-Code kopiert'); }
+      catch { toast('Kopieren nicht möglich – Code unter „Geräte-Code anzeigen“ markieren'); }
+    },
+    'push-disable': async () => {
+      if (!await confirmDialog('Erinnerung deaktivieren?', 'Dieses Gerät bekommt keine tägliche Benachrichtigung mehr. Den Geräte-Code kannst du danach aus dem GitHub-Secret entfernen.', 'Deaktivieren')) return;
+      if (push.subscription) await push.subscription.unsubscribe();
+      push.subscription = null;
+      render();
+    },
     wipe: async () => {
       if (!await confirmDialog('Alle Daten löschen?', 'Alle Semester, Fächer, Noten, Notizen und To-dos werden von diesem Gerät gelöscht. Exportiere vorher ein Backup!', 'Alles löschen')) return;
       state.settings = { ...state.settings, onboarded: false, profile: null };
@@ -1178,7 +1441,7 @@
     applyTheme();
     navStack.push(location.hash || '#/');
     render();
-    requestPersist().then(() => { if (parseRoute().name === 'settings') render(); });
+    Promise.all([requestPersist(), refreshPush()]).then(() => { if (parseRoute().name === 'settings') render(); });
     registerSW();
   }
 
