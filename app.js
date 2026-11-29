@@ -76,15 +76,34 @@
   }
   const statusBadge = st => `<span class="status ${esc(st)}">${esc(C.STATUS[st] || st)}</span>`;
 
+  /** Notenauswahl: Kacheln für die üblichen Noten + Freifeld für jede Note von 1,0 bis 5,0. */
   function gradePicker(name, selected, allowNone) {
     const sel = C.num(selected);
-    let html = `<div class="grade-picker" role="radiogroup">`;
+    const isStandard = sel !== null && C.GRADES.some(g => Math.abs(sel - g) < 1e-6);
+    let html = `<div class="grade-field"><div class="grade-picker" role="radiogroup">`;
     for (const g of C.GRADES) {
       const checked = sel !== null && Math.abs(sel - g) < 1e-6;
       html += `<label><input type="radio" name="${name}" value="${g}" ${checked ? 'checked' : ''}><span style="--c:${C.gradeColor(g)}">${gradeLabel(g)}</span></label>`;
     }
     if (allowNone) html += `<label class="none"><input type="radio" name="${name}" value="" ${sel === null ? 'checked' : ''}><span>keine</span></label>`;
-    return html + '</div>';
+    html += `</div>
+      <label class="grade-custom"><span>Andere Note:</span>
+        <input class="input" name="${name}Custom" data-grade-custom inputmode="decimal" autocomplete="off" placeholder="z. B. 2,5"
+          value="${sel !== null && !isStandard ? esc(C.formatGrade(sel)) : ''}">
+        <i class="tile" ${sel !== null && !isStandard ? `style="--c:${C.gradeColor(sel)}"` : 'hidden'}>${sel !== null && !isStandard ? gradeLabel(sel) : ''}</i>
+      </label></div>`;
+    return html;
+  }
+
+  /** Liest die Note aus Kachel oder Freifeld. { ok, value } – value null = keine Note */
+  function readGrade(fd, name) {
+    const raw = String(fd.get(name + 'Custom') || '').trim();
+    if (raw) {
+      const v = C.num(raw);
+      if (v === null || v < 1 || v > 5) { toast('Bitte eine Note zwischen 1,0 und 5,0 eingeben'); return { ok: false }; }
+      return { ok: true, value: Math.round(v * 100) / 100 };
+    }
+    return { ok: true, value: C.num(fd.get(name)) };
   }
 
   function seg(name, options, selected, attrs = '') {
@@ -702,13 +721,15 @@
       onSubmit: async fd => {
         const name = String(fd.get('name') || '').trim();
         if (!name) { toast('Bitte einen Namen eingeben'); return false; }
+        const direct = readGrade(fd, 'directGrade');
+        if (!direct.ok) return false;
         const obj = subject || { id: uid(), createdAt: new Date().toISOString(), parts: [], notes: [] };
         obj.name = name;
         obj.ects = C.num(fd.get('ects')) ?? 0;
         obj.semesterId = fd.get('semesterId');
         obj.type = fd.get('type') === 'ungraded' ? 'ungraded' : 'graded';
         obj.status = fd.get('status') || 'running';
-        obj.directGrade = obj.type === 'graded' ? C.num(fd.get('directGrade')) : null;
+        obj.directGrade = obj.type === 'graded' ? direct.value : null;
         await saveSubject(obj);
         if (isNew) { state.subjects.push(obj); toast('Fach angelegt'); }
       },
@@ -751,8 +772,10 @@
         </div>
         <div class="hint">Ohne Gewichtung zählen alle Teilnoten gleich. Fehlt sie nur bei einigen, teilen diese sich den Rest bis 100 %.</div>`,
       onSubmit: async fd => {
-        const grade = C.num(fd.get('grade'));
-        if (grade === null) { toast('Bitte eine Note auswählen'); return false; }
+        const g = readGrade(fd, 'grade');
+        if (!g.ok) return false;
+        const grade = g.value;
+        if (grade === null) { toast('Bitte eine Note auswählen oder eintragen'); return false; }
         const obj = part || { id: uid() };
         obj.label = String(fd.get('label') || '').trim() || 'Teilnote';
         obj.grade = grade;
@@ -996,6 +1019,24 @@
       await saveSubject(s);
       render();
     }
+  });
+
+  // Notenwähler: Freifeld und Kacheln schließen sich gegenseitig aus
+  document.addEventListener('input', e => {
+    if (!e.target.matches('[data-grade-custom]')) return;
+    const field = e.target.closest('.grade-field');
+    const v = C.num(e.target.value);
+    const valid = v !== null && v >= 1 && v <= 5;
+    const preview = field.querySelector('.grade-custom .tile');
+    preview.hidden = !valid;
+    if (valid) { preview.style.setProperty('--c', C.gradeColor(v)); preview.textContent = gradeLabel(v); }
+    if (e.target.value.trim()) field.querySelectorAll('.grade-picker input').forEach(r => { r.checked = false; });
+  });
+  document.addEventListener('change', e => {
+    if (!e.target.matches('.grade-picker input')) return;
+    const custom = e.target.closest('.grade-field').querySelector('[data-grade-custom]');
+    custom.value = '';
+    custom.parentElement.querySelector('.tile').hidden = true;
   });
 
   document.addEventListener('input', e => {

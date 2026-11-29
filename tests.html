@@ -70,6 +70,14 @@
   t('Zielrechner: Wunsch 3,5 → benötigt 3,92', '3,92 (ok)', (() => { const r = C.requiredAverage({ currentAverage: sum.average, gradedEcts: 15, wish: 3.5, remainingEcts: 45 }); return `${C.formatFixed(r.needed, 2)} (${r.status})`; })());
   t('Zielrechner: Wunsch 3,8 → sicher (auch mit 4,0)', 'safe', C.requiredAverage({ currentAverage: sum.average, gradedEcts: 15, wish: 3.8, remainingEcts: 45 }).status);
 
+  // 7b. Beliebige Noten (nicht nur 1,0 / 1,3 / …)
+  const frei = { type: 'graded', parts: [{ grade: 1.1 }, { grade: 2.5 }] };
+  t('Freie Teilnoten 1,1 und 2,5 → 1,8', '1,8', C.formatGrade(C.subjectGrade(frei)));
+  t('Gesamtschnitt mit 1,1 (6 ECTS) + 2,5 (4 ECTS)', '1,66', C.formatFixed(C.summarize([
+    { type: 'graded', ects: 6, status: 'passed', directGrade: 1.1 },
+    { type: 'graded', ects: 4, status: 'passed', directGrade: 2.5 }]).average, 2));
+  t('Freie Note 4,3 gilt als nicht bestanden', false, C.isPassed({ type: 'graded', status: 'passed', directGrade: 4.3 }));
+
   // 8. Unbenotetes Fach hat keine Note
   t('Unbenotetes Fach: keine Fachnote', null, C.subjectGrade({ type: 'ungraded', parts: [{ grade: 1.0 }] }));
 

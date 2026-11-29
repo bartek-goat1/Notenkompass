@@ -189,6 +189,11 @@ h1, h2, h3 { margin: 0; font-weight: 600; }
 .grade-picker input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
 .grade-picker label:active span { transform: scale(.96); }
 
+.grade-custom { display: flex; align-items: center; gap: 10px; margin-top: 12px; }
+.grade-custom > span { font-size: 14px; color: var(--muted); white-space: nowrap; }
+.grade-custom .input { width: 120px; flex: none; }
+.grade-custom .tile { font-style: normal; }
+
 /* ---------- Segmented control (radios) ---------- */
 .seg {
   display: flex; background: var(--surface-2); border-radius: 12px; padding: 3px; gap: 3px;
