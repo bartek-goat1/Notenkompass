@@ -1133,6 +1133,26 @@
     state.todos = data.todos;
     state.settings = { ...DEFAULT_SETTINGS };
     for (const { key, value } of data.settings) state.settings[key] = value;
+    await migrate();
+  }
+
+  /** Aktualisiert bereits angelegte Vorlagen-Daten auf neue Vorlagen-Stände. */
+  async function migrate() {
+    // "Studieneinstiegsmodul" -> einzelne unbenotete Teile (Mechatronik 4 Teile, ETIT 3 Teile)
+    const split = Profiles.SPLITS[state.settings.profile];
+    if (!split) return;
+    const old = state.subjects.find(s => s.name === split.name && C.num(s.ects) === split.ects && !(s.parts || []).length);
+    if (!old) return;
+    const base = Date.parse(old.createdAt) || Date.now();
+    const parts = split.parts.map(([name, ects], i) => ({
+      id: i === 0 ? old.id : uid(), // erster Teil übernimmt die ID -> To-dos bleiben verknüpft
+      semesterId: old.semesterId, name, ects,
+      type: 'ungraded', status: old.status, directGrade: null, parts: [],
+      notes: i === 0 ? (old.notes || []) : [],
+      createdAt: new Date(base + i).toISOString()
+    }));
+    for (const p of parts) await DB.put('subjects', p);
+    state.subjects = state.subjects.filter(s => s.id !== old.id).concat(parts);
   }
 
   // ---------- Service Worker ----------

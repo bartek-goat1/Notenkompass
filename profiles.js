@@ -8,6 +8,29 @@
   'use strict';
   const U = true; // unbenotet (nur ECTS)
 
+  // Quelle: Modulkatalog Mechatronik Bachelor (PO 2025), WiSe 2025/26, LUH
+  const STUDIENEINSTIEG_MECHATRONIK = [
+    ['Studieneinstieg 1/4: Mathematische Methoden der Elektrotechnik', 2, U],
+    ['Studieneinstieg 2/4: Ringvorlesung', 1, U],
+    ['Studieneinstieg 3/4: Orientierungsblock', 1, U],
+    ['Studieneinstieg 4/4: Technisches Projekt', 1, U]
+  ];
+
+  // ETIT: laut Curriculum "Mathematische Methoden, Orientierungsblock, Technisches Projekt" = 4 LP
+  // (die Ringvorlesung entspricht dort der VL „Insights Elektrotechnik“ im 2. Semester).
+  // ECTS-Aufteilung analog zu Mechatronik angenommen.
+  const STUDIENEINSTIEG_ETIT = [
+    ['Studieneinstieg 1/3: Mathematische Methoden der Elektrotechnik', 2, U],
+    ['Studieneinstieg 2/3: Orientierungsblock', 1, U],
+    ['Studieneinstieg 3/3: Technisches Projekt', 1, U]
+  ];
+
+  // Für die automatische Umstellung bereits angelegter Profile
+  const SPLITS = {
+    mechatronik: { name: 'Studieneinstiegsmodul', ects: 5, parts: STUDIENEINSTIEG_MECHATRONIK },
+    etit: { name: 'Studieneinstiegsmodul', ects: 4, parts: STUDIENEINSTIEG_ETIT }
+  };
+
   const PROFILES = [
     {
       id: 'mechatronik',
@@ -22,7 +45,8 @@
           ['Grundlagen der Elektrotechnik: Gleich- und Wechselstromnetzwerke', 6],
           ['Grundlagen digitaler Systeme', 5],
           ['Technische Mechanik I', 5],
-          ['Studieneinstiegsmodul', 5, U]
+          // Studieneinstiegsmodul (5 LP), laut Modulkatalog PO 2025 in vier unbenotete Teile gegliedert
+          ...STUDIENEINSTIEG_MECHATRONIK
         ],
         [
           ['Mathematik für die Ingenieurwissenschaften II', 8],
@@ -77,7 +101,7 @@
           ['Mathematik für die Ingenieurwissenschaften I', 8],
           ['Grundlagen der Elektrotechnik: elektrische und magnetische Felder', 8],
           ['Grundlagen der Halbleiterbauelemente', 3],
-          ['Studieneinstiegsmodul', 4, U],
+          ...STUDIENEINSTIEG_ETIT,
           ['Grundlagen der Materialwissenschaften', 3]
         ],
         [
@@ -174,5 +198,5 @@
   const totalEcts = p => p.semesters.flat().reduce((a, m) => a + m[1], 0);
   const moduleCount = p => p.semesters.flat().length;
 
-  root.Profiles = { list: PROFILES, termName, termKey, currentTerm, termOptions, build, totalEcts, moduleCount };
+  root.Profiles = { list: PROFILES, SPLITS, termName, termKey, currentTerm, termOptions, build, totalEcts, moduleCount };
 })(window);
