@@ -59,6 +59,119 @@
   async function saveSetting(key, value) {
     state.settings[key] = value;
     await DB.put('settings', { key, value });
+    if (Sync.SYNC_SETTINGS.includes(key)) {
+      await DB.setMeta('settingsMod', DB.stamp());
+      scheduleSync(4000);
+    }
+  }
+
+  // ---------- Synchronisation ----------
+  const syncInfo = { code: null, last: null, error: null, busy: false };
+  let syncTimer = null;
+  const syncHint = () => syncInfo.code ? '\n\nDa Sync aktiv ist, gilt das auch für deine anderen Geräte.' : '';
+
+  async function refreshSyncInfo() {
+    const cfg = await Sync.config();
+    syncInfo.code = cfg ? cfg.code : null;
+    syncInfo.last = await Sync.lastSync();
+  }
+
+  function scheduleSync(delay = 0) {
+    if (!syncInfo.code) return;
+    clearTimeout(syncTimer);
+    syncTimer = setTimeout(runSync, delay);
+  }
+
+  async function runSync() {
+    if (!syncInfo.code || !navigator.onLine) return;
+    // Nicht mitten in einer Eingabe die Ansicht austauschen
+    const el = document.activeElement;
+    if (document.querySelector('.backdrop') || (el && /INPUT|TEXTAREA|SELECT/.test(el.tagName))) { scheduleSync(3000); return; }
+    syncInfo.busy = true;
+    try {
+      const res = await Sync.syncNow();
+      syncInfo.error = null;
+      if (res.applied) { await loadState(); applyTheme(); render(); }
+      else if (parseRoute().name === 'settings') render();
+    } catch (e) {
+      syncInfo.error = e.message;
+      if (parseRoute().name === 'settings') render();
+    } finally {
+      syncInfo.busy = false;
+      syncInfo.last = await Sync.lastSync();
+    }
+  }
+
+  function agoText(ts) {
+    if (!ts) return 'noch nie';
+    const s = Math.round((Date.now() - ts) / 1000);
+    if (s < 60) return 'gerade eben';
+    if (s < 3600) return `vor ${Math.round(s / 60)} Min.`;
+    if (s < 86400) return `vor ${Math.round(s / 3600)} Std.`;
+    return fmtDate(new Date(ts).toISOString());
+  }
+
+  function syncCardHtml() {
+    if (!PUSH_SERVER) return '';
+    const body = syncInfo.code
+      ? `${syncInfo.error
+          ? `<div class="banner" style="margin-bottom:12px">${ICON.warn}<div class="small">Letzter Abgleich fehlgeschlagen: ${esc(syncInfo.error)}</div></div>`
+          : `<div class="banner ok" style="margin-bottom:12px">${ICON.ok}<div class="small">Verbunden – Änderungen werden automatisch übertragen. Zuletzt abgeglichen: ${agoText(syncInfo.last)}</div></div>`}
+        <details class="past-exams" style="margin-top:0"><summary>Sync-Code anzeigen (für weitere Geräte)</summary>
+          <div class="sync-code">${esc(syncInfo.code)}</div>
+          <button class="btn small" data-action="sync-copy">Code kopieren</button></details>
+        <div class="btn-row" style="margin-top:10px">
+          <button class="btn" data-action="sync-now">Jetzt abgleichen</button>
+          <button class="btn danger" data-action="sync-leave">Sync beenden</button>
+        </div>`
+      : `<div class="small" style="margin-bottom:12px">Gleiche Noten, To-dos und Klausuren automatisch zwischen deinen Geräten ab (z. B. Handy und iPad). Ende-zu-Ende-verschlüsselt: Der Server kann deine Daten nicht lesen.</div>
+        <div class="btn-row">
+          <button class="btn primary" data-action="sync-setup">Sync einrichten</button>
+          <button class="btn" data-action="sync-join">Mit Code verbinden</button>
+        </div>`;
+    return `<section class="card"><div class="card-title">${ICON.upload}<span>Geräte synchronisieren</span></div>${body}</section>`;
+  }
+
+  function showCode(code) {
+    openSheet({
+      title: 'Dein Sync-Code',
+      submitLabel: 'Fertig',
+      body: `<div class="small">Gib diesen Code auf deinem anderen Gerät ein: <b>Einstellungen → Geräte synchronisieren → Mit Code verbinden</b>.</div>
+        <div class="sync-code big">${esc(code)}</div>
+        <button type="button" class="btn block" data-action="sync-copy">Code kopieren</button>
+        <div class="banner" style="margin-top:14px">${ICON.warn}<div class="small"><b>Schreib dir den Code auf.</b> Er ist gleichzeitig der Schlüssel zu deinen verschlüsselten Daten – ohne ihn kann niemand (auch nicht der Server) sie wiederherstellen. Gib ihn nicht weiter.</div></div>`,
+      onSubmit: () => true
+    });
+  }
+
+  function joinForm() {
+    openSheet({
+      title: 'Mit Code verbinden',
+      submitLabel: 'Verbinden',
+      body: `<label class="field"><span class="label">Sync-Code von deinem anderen Gerät</span>
+          <input class="input mono-input" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX"></label>
+        <div class="hint">Den Code findest du auf dem anderen Gerät unter Einstellungen → Geräte synchronisieren → Sync-Code anzeigen.</div>`,
+      onSubmit: async fd => {
+        const code = Sync.normalizeCode(fd.get('code'));
+        if (!code) { toast('Der Code hat 20 Zeichen (Buchstaben und Ziffern)'); return false; }
+        let remote;
+        try { remote = await Sync.peek(code); }
+        catch (e) { toast(/decrypt|operation/i.test(e.message) ? 'Code passt nicht zu den gespeicherten Daten' : 'Server nicht erreichbar: ' + e.message); return false; }
+        if (!remote) { toast('Zu diesem Code gibt es keine Daten – bitte Code prüfen'); return false; }
+        if (hasData()) {
+          const n = remote.stores.subjects.length, t = remote.stores.todos.length;
+          const ok = await confirmDialog('Daten dieses Geräts ersetzen?',
+            `Die Daten auf diesem Gerät werden durch die synchronisierten Daten ersetzt (${n} Fächer, ${t} To-dos).\nWas nur auf diesem Gerät eingetragen ist, geht verloren – exportiere es vorher, falls du es brauchst.`, 'Ersetzen');
+          if (!ok) return false;
+        }
+        await Sync.join(code, remote);
+        await loadState();
+        await refreshSyncInfo();
+        applyTheme();
+        toast('Verbunden – Daten übernommen');
+        location.hash = '#/';
+      }
+    });
   }
   async function saveSubject(s) { s.updatedAt = new Date().toISOString(); await DB.put('subjects', s); }
 
@@ -305,6 +418,7 @@
           ${profilePickerHtml()}
           <button type="button" class="btn primary block" data-action="apply-profile" style="margin-top:16px">Studiengang übernehmen</button>
           <button type="button" class="btn block" data-action="skip-onboarding" style="margin-top:10px">Ohne Vorlage starten</button>
+          ${PUSH_SERVER ? `<button type="button" class="btn block" data-action="sync-join" style="margin-top:10px">${ICON.upload} Ich nutze Notenkompass schon auf einem anderen Gerät</button>` : ''}
         </div>
       </form>`;
   }
@@ -959,6 +1073,8 @@
         <button class="btn block" data-action="load-profile">Studiengang-Vorlage laden</button>
       </section>
 
+      ${syncCardHtml()}
+
       <section class="card">
         <div class="card-title">${ICON.save}<span>Datensicherung</span></div>
         ${b.needed
@@ -1239,7 +1355,7 @@
     }
     const ok = await confirmDialog('Daten überschreiben?',
       `Alle aktuellen Daten auf diesem Gerät werden ersetzt durch:\n${data.semesters.length} Semester · ${data.subjects.length} ${data.subjects.length === 1 ? 'Fach' : 'Fächer'} · ${data.todos.length} To-do${data.todos.length === 1 ? '' : 's'}` +
-      (data.exportedAt ? `\n(Backup vom ${fmtDate(data.exportedAt)})` : '') + '\n\nDas kann nicht rückgängig gemacht werden.', 'Überschreiben');
+      (data.exportedAt ? `\n(Backup vom ${fmtDate(data.exportedAt)})` : '') + '\n\nDas kann nicht rückgängig gemacht werden.' + syncHint(), 'Überschreiben');
     if (!ok) return;
     const settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}), lastBackup: data.exportedAt || state.settings.lastBackup };
     await DB.replaceAll({
@@ -1314,7 +1430,7 @@
         if (!fd.get('profile')) { toast('Bitte einen Studiengang antippen'); return false; }
         if (state.semesters.length || state.subjects.length) {
           const ok = await confirmDialog('Fächer ersetzen?',
-            `Deine ${state.semesters.length} Semester und ${state.subjects.length} Fächer inkl. Noten und Notizen werden durch die Vorlage ersetzt. To-dos bleiben erhalten (ohne Fach-Zuordnung).`, 'Ersetzen');
+            `Deine ${state.semesters.length} Semester und ${state.subjects.length} Fächer inkl. Noten und Notizen werden durch die Vorlage ersetzt. To-dos bleiben erhalten (ohne Fach-Zuordnung).` + syncHint(), 'Ersetzen');
           if (!ok) return false;
         }
         await applyProfile(fd.get('profile'), fd.get('start'));
@@ -1325,6 +1441,27 @@
     export: () => exportData(),
     import: () => { const inp = $('#import-file'); inp.value = ''; inp.click(); },
     persist: async () => { await requestPersist(); render(); },
+    'sync-setup': async () => {
+      try {
+        const code = await Sync.setup();
+        await refreshSyncInfo();
+        render();
+        showCode(code);
+      } catch (e) {
+        await Sync.leave(); await refreshSyncInfo();
+        toast('Server nicht erreichbar: ' + e.message);
+      }
+    },
+    'sync-join': () => joinForm(),
+    'sync-copy': async () => {
+      try { await navigator.clipboard.writeText(syncInfo.code); toast('Code kopiert'); }
+      catch { toast('Kopieren nicht möglich – Code bitte abschreiben'); }
+    },
+    'sync-now': async () => { await runSync(); toast(syncInfo.error ? 'Abgleich fehlgeschlagen' : 'Abgeglichen'); },
+    'sync-leave': async () => {
+      if (!await confirmDialog('Sync beenden?', 'Dieses Gerät gleicht sich nicht mehr ab. Die Daten bleiben auf diesem Gerät erhalten, deine anderen Geräte synchronisieren weiter untereinander.', 'Beenden')) return;
+      await Sync.leave(); await refreshSyncInfo(); render();
+    },
     'push-enable': () => enablePush(),
     'push-test': async () => {
       const reg = await navigator.serviceWorker.ready;
@@ -1354,7 +1491,7 @@
       render();
     },
     wipe: async () => {
-      if (!await confirmDialog('Alle Daten löschen?', 'Alle Semester, Fächer, Noten, Notizen und To-dos werden von diesem Gerät gelöscht. Exportiere vorher ein Backup!', 'Alles löschen')) return;
+      if (!await confirmDialog('Alle Daten löschen?', 'Alle Semester, Fächer, Noten, Notizen und To-dos werden von diesem Gerät gelöscht. Exportiere vorher ein Backup!' + syncHint(), 'Alles löschen')) return;
       state.settings = { ...state.settings, onboarded: false, profile: null };
       await DB.replaceAll({ semesters: [], subjects: [], todos: [], settings: Object.entries(state.settings).map(([key, value]) => ({ key, value })) });
       state.semesters = []; state.subjects = []; state.todos = [];
@@ -1484,9 +1621,18 @@
     }
     applyTheme();
     navStack.push(location.hash || '#/');
+    Sync.setServer(PUSH_SERVER);
+    await refreshSyncInfo().catch(() => {});
     render();
     Promise.all([requestPersist(), refreshPush()]).then(() => { if (parseRoute().name === 'settings') render(); });
     registerSW();
+
+    // Abgleich: beim Start, nach Änderungen, beim Zurückkehren in die App und regelmäßig
+    DB.onChange = () => scheduleSync(4000);
+    scheduleSync(0);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') scheduleSync(0); });
+    window.addEventListener('online', () => scheduleSync(0));
+    setInterval(() => { if (document.visibilityState === 'visible') scheduleSync(0); }, 60000);
   }
 
   // Für Tests/Debugging

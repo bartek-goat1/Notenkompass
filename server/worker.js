@@ -4,6 +4,8 @@
  * - POST /subscribe    { subscription }  -> Gerät für die tägliche Erinnerung anmelden
  * - POST /unsubscribe  { endpoint }      -> Gerät abmelden
  * - POST /test         { endpoint }      -> sofort einen Test-Weckruf an dieses Gerät senden
+ * - POST /sync/get     { id }            -> verschlüsselten Datenstand holen
+ * - POST /sync/put     { id, baseVersion, blob } -> verschlüsselten Datenstand speichern (409 bei Konflikt)
  * - Cron (5 und 6 Uhr UTC)               -> um 7 Uhr deutscher Zeit alle Geräte wecken
  *
  * Gesendet wird nur ein verschlüsselter Weckruf {"type":"daily"}. Den Text (To-dos, Klausuren)
@@ -41,8 +43,29 @@ export default {
     if (url.pathname === '/subscribe') {
       const sub = body && body.subscription;
       if (!validSubscription(sub)) return json({ error: 'invalid subscription' }, 400);
-      await env.SUBS.put(await keyFor(sub.endpoint), JSON.stringify({ endpoint: sub.endpoint, keys: sub.keys, updated: Date.now() }));
+      const k = await keyFor(sub.endpoint);
+      const old = await env.SUBS.get(k);
+      const same = old && (() => { const o = JSON.parse(old); return o.keys.p256dh === sub.keys.p256dh && o.keys.auth === sub.keys.auth; })();
+      if (!same) await env.SUBS.put(k, JSON.stringify({ endpoint: sub.endpoint, keys: sub.keys, updated: Date.now() }));
       return json({ ok: true });
+    }
+
+    // ---------- Synchronisation (Daten sind auf dem Gerät verschlüsselt) ----------
+    if (url.pathname === '/sync/get') {
+      if (!validSyncId(body.id)) return json({ error: 'invalid id' }, 400);
+      const stored = await env.SUBS.get('sync:' + body.id);
+      return json(stored ? JSON.parse(stored) : { version: 0, blob: null });
+    }
+
+    if (url.pathname === '/sync/put') {
+      if (!validSyncId(body.id)) return json({ error: 'invalid id' }, 400);
+      if (typeof body.blob !== 'string' || body.blob.length > MAX_SYNC_BYTES) return json({ error: 'invalid blob' }, 400);
+      const stored = await env.SUBS.get('sync:' + body.id);
+      const current = stored ? JSON.parse(stored) : { version: 0, blob: null };
+      if ((body.baseVersion || 0) !== current.version) return json({ error: 'conflict', ...current }, 409);
+      const next = { version: current.version + 1, blob: body.blob, updated: Date.now() };
+      await env.SUBS.put('sync:' + body.id, JSON.stringify(next));
+      return json({ ok: true, version: next.version });
     }
 
     if (url.pathname === '/unsubscribe') {
@@ -73,7 +96,7 @@ export default {
 async function sendToAll(env) {
   let cursor, sent = 0, removed = 0;
   do {
-    const page = await env.SUBS.list({ cursor });
+    const page = await env.SUBS.list({ prefix: 'sub:', cursor });
     for (const { name } of page.keys) {
       const raw = await env.SUBS.get(name);
       if (!raw) continue;
@@ -85,6 +108,9 @@ async function sendToAll(env) {
   } while (cursor);
   console.log(`Erinnerung: ${sent} gesendet, ${removed} abgelaufene Geräte entfernt`);
 }
+
+const MAX_SYNC_BYTES = 2 * 1024 * 1024;
+const validSyncId = id => typeof id === 'string' && /^[A-Za-z0-9_-]{43}$/.test(id);
 
 function validSubscription(s) {
   if (!s || typeof s.endpoint !== 'string' || s.endpoint.length > 2000) return false;

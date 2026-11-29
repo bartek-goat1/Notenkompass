@@ -2,7 +2,7 @@
  * WICHTIG: Bei JEDER Änderung an den App-Dateien CACHE_VERSION erhöhen (v1 -> v2 …),
  * sonst bekommen installierte Apps die neuen Dateien nicht.
  */
-const CACHE_VERSION = 'v16';
+const CACHE_VERSION = 'v17';
 const CACHE = `notenkompass-${CACHE_VERSION}`;
 
 const ASSETS = [
@@ -12,6 +12,7 @@ const ASSETS = [
   './calc.js',
   './db.js',
   './profiles.js',
+  './sync.js',
   './app.js',
   './manifest.json',
   './icons/icon.svg',

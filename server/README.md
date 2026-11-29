@@ -1,8 +1,14 @@
-# Push-Server für die tägliche Erinnerung (Cloudflare Worker)
+# Notenkompass-Server (Cloudflare Worker)
 
-Meldet Geräte automatisch an, sobald jemand in der App „Benachrichtigungen aktivieren“ antippt,
-und weckt jeden Morgen um 7 Uhr (deutsche Zeit) alle angemeldeten Geräte.
-Gespeichert werden nur Geräte-Adressen – keine Noten, To-dos oder Namen.
+**Tägliche Erinnerung:** meldet Geräte automatisch an, sobald jemand in der App „Benachrichtigungen
+aktivieren“ antippt, und weckt jeden Morgen um 7 Uhr (deutsche Zeit) alle angemeldeten Geräte.
+Gespeichert werden nur Geräte-Adressen (Schlüssel `sub:…`).
+
+**Synchronisation:** speichert pro Sync-Code einen verschlüsselten Datenstand (Schlüssel `sync:…`).
+Verschlüsselt wird auf dem Gerät; der Server kennt weder den Code noch den Inhalt.
+Beides liegt im selben KV-Namespace `SUBS`.
+
+**Code aktualisieren:** Worker → *Edit code* → Inhalt durch die aktuelle `worker.js` ersetzen → *Deploy*.
 
 ## Einrichtung im Cloudflare-Dashboard (einmalig, kostenlos)
 

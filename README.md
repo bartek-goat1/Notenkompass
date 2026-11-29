@@ -14,6 +14,7 @@ Notenrechner fürs Studium als Web-App (PWA): Noten, ECTS und To-dos im Blick �
 - Notizen und To-dos pro Fach, überfällige Aufgaben werden hervorgehoben
 - Klausurtermine pro Fach (mehrere möglich, mit Datum, Uhrzeit, Dauer, Raum) – mit einem Tipp in Google Kalender oder Apple Kalender (.ics)
 - Tägliche Erinnerung um 7 Uhr mit offenen To-dos und Klausuren der nächsten 7 Tage
+- Synchronisation zwischen eigenen Geräten per Sync-Code, Ende-zu-Ende-verschlüsselt (der Server sieht nur verschlüsselte Daten)
 - Vorlagen mit allen Modulen für 8 Bachelorstudiengänge der LUH: Bau- und Umweltingenieurwesen, Elektrotechnik und Informationstechnik, Energietechnik, Geodäsie und Geoinformatik, Maschinenbau, Mechatronik, Wirtschaftsingenieurwesen, Wirtschaftswissenschaft
 - Hell- und Dunkelmodus, Export/Import als JSON-Backup
 
@@ -64,4 +65,6 @@ Bei jeder Änderung `CACHE_VERSION` in `sw.js` erhöhen, damit installierte Apps
 | `calc.js` | Notenberechnung |
 | `db.js` | Speicherung in IndexedDB |
 | `profiles.js` | Studiengangs-Vorlagen |
+| `sync.js` | Geräte-Synchronisation (Verschlüsselung, Zusammenführen) |
+| `server/worker.js` | Cloudflare Worker: Push-Erinnerung und Sync-Speicher |
 | `sw.js`, `manifest.json` | Offline-Nutzung und Installation |

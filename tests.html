@@ -21,6 +21,7 @@
   <tbody id="rows"></tbody>
 </table>
 <script src="calc.js"></script>
+<script src="sync.js"></script>
 <script>
   const C = window.Calc;
   const close = (a, b) => a !== null && b !== null && Math.abs(a - b) < 1e-6;
@@ -92,12 +93,57 @@
   // 8. Unbenotetes Fach hat keine Note
   t('Unbenotetes Fach: keine Fachnote', null, C.subjectGrade({ type: 'ungraded', parts: [{ grade: 1.0 }] }));
 
+  // 9. Synchronisation: Zusammenführen zweier Geräte
+  const S = window.Sync;
+  const ds = (subjects = [], todos = [], tombstones = {}, settings = { values: {}, _mod: 0 }) =>
+    ({ v: 1, stores: { semesters: [], subjects, todos }, tombstones, settings });
+  const names = d => d.stores.subjects.map(s => s.name).sort().join(', ') + ' | ' + d.stores.todos.map(t => t.title).sort().join(', ');
+
+  t('Sync: verschiedene neue Einträge auf beiden Geräten bleiben beide erhalten',
+    'Mathe, Physik | Blatt 1, Blatt 2',
+    names(S.merge(ds([{ id: 'a', name: 'Mathe', _mod: 10 }], [{ id: 't1', title: 'Blatt 1', _mod: 11 }]),
+                  ds([{ id: 'b', name: 'Physik', _mod: 12 }], [{ id: 't2', title: 'Blatt 2', _mod: 13 }]))));
+  t('Sync: gleicher Eintrag auf beiden geändert → neuere Änderung gewinnt',
+    'Mathe (iPad) | ',
+    names(S.merge(ds([{ id: 'a', name: 'Mathe (Handy)', _mod: 100 }]), ds([{ id: 'a', name: 'Mathe (iPad)', _mod: 200 }]))));
+  t('Sync: auf einem Gerät gelöscht → verschwindet überall',
+    'Physik | ',
+    names(S.merge(ds([{ id: 'a', name: 'Mathe', _mod: 50 }, { id: 'b', name: 'Physik', _mod: 50 }]),
+                  ds([{ id: 'b', name: 'Physik', _mod: 50 }], [], { 'subjects:a': 60 }), 1000)));
+  t('Sync: nach dem Löschen woanders noch bearbeitet → Bearbeitung gewinnt',
+    'Mathe neu | ',
+    names(S.merge(ds([{ id: 'a', name: 'Mathe neu', _mod: 70 }]), ds([], [], { 'subjects:a': 60 }), 1000)));
+  t('Sync: neuere Einstellungen gewinnen (ECTS-Ziel)', 210,
+    S.merge(ds([], [], {}, { values: { ectsGoal: 180 }, _mod: 5 }), ds([], [], {}, { values: { ectsGoal: 210 }, _mod: 9 })).settings.values.ectsGoal);
+  t('Sync: Zusammenführen ist unabhängig von der Reihenfolge', true,
+    (() => { const a = ds([{ id: 'a', name: 'x', _mod: 3 }], [{ id: 't', title: 'y', _mod: 4 }]), b = ds([{ id: 'a', name: 'z', _mod: 5 }], [], { 'todos:t': 6 });
+             return S.fingerprint(S.merge(a, b, 100)) === S.fingerprint(S.merge(b, a, 100)); })());
+  t('Sync-Code: Tippfehler-tolerant (klein, Leerzeichen, O statt 0)', 'AB01-2345-6789-ABCD-EFGH',
+    S.normalizeCode('ab0l 2345 6789 abcd efgh'.replace('0l', 'O1')));
+  t('Sync-Code: falsche Länge wird abgelehnt', null, S.normalizeCode('ABCD-1234'));
+
   const fmt = v => typeof v === 'number' ? C.formatExact(v) : v === null ? 'null' : String(v);
   document.getElementById('rows').innerHTML = cases.map((c, i) =>
     `<tr><td>${i + 1}</td><td>${c.name}</td><td><code>${fmt(c.expected)}</code></td><td><code>${fmt(c.actual)}</code></td><td class="${c.ok ? 'ok' : 'fail'}">${c.ok ? '✓ OK' : '✗ Fehler'}</td></tr>`).join('');
   const passed = cases.filter(c => c.ok).length;
   document.getElementById('summary').innerHTML = `<span class="${passed === cases.length ? 'ok' : 'fail'}">${passed} von ${cases.length} Tests bestanden</span>`;
   window.testResult = { passed, total: cases.length };
+
+  // Verschlüsselung (asynchron): Code -> Schlüssel, Ver- und Entschlüsseln, falscher Code scheitert
+  (async () => {
+    const code = S.newCode();
+    const { id, key } = await S.derive(code);
+    const blob = await S.encrypt(key, { geheim: 'Note 1,3' });
+    const back = await S.decrypt(key, blob);
+    const other = await S.derive(S.newCode());
+    let wrongFails = false;
+    try { await S.decrypt(other.key, blob); } catch { wrongFails = true; }
+    const ok = back.geheim === 'Note 1,3' && wrongFails && id.length === 43 && !blob.includes('Note');
+    window.cryptoResult = { ok, codeFormat: /^([0-9A-Z]{4}-){4}[0-9A-Z]{4}$/.test(code), wrongFails, idLength: id.length };
+    const row = document.createElement('tr');
+    row.innerHTML = `<td>${cases.length + 1}</td><td>Sync-Verschlüsselung: richtiger Code entschlüsselt, falscher scheitert, Server sieht keinen Klartext</td><td><code>ok</code></td><td><code>${ok ? 'ok' : 'Fehler'}</code></td><td class="${ok ? 'ok' : 'fail'}">${ok ? '✓ OK' : '✗ Fehler'}</td>`;
+    document.getElementById('rows').appendChild(row);
+  })();
 </script>
 </body>
 </html>

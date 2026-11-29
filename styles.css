@@ -389,6 +389,12 @@ input[type="date"].input { min-height: 46px; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
 .toast button { margin-left: 10px; border: 0; background: var(--accent); color: #fff; border-radius: 8px; padding: 4px 10px; font-weight: 600; }
 
+.sync-code {
+  font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 17px; font-weight: 700; letter-spacing: .06em;
+  background: var(--surface-2); border-radius: 12px; padding: 12px; margin: 10px 0; text-align: center; user-select: all; -webkit-user-select: all;
+}
+.sync-code.big { font-size: 22px; padding: 18px 10px; }
+.mono-input { font-family: ui-monospace, Menlo, Consolas, monospace; letter-spacing: .05em; text-transform: uppercase; }
 textarea.mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; min-height: 80px; word-break: break-all; }
 
 /* ---------- Klausurtermine ---------- */
